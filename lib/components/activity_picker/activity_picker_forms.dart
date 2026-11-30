@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -46,7 +48,11 @@ class ColorPickRow extends StatelessWidget {
                     : null,
               ),
               child: selected == ActivityPalette.of(c, dark: false)
-                  ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+                  ? const Icon(
+                      Icons.check_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    )
                   : null,
             ),
           ),
@@ -59,7 +65,18 @@ class ColorPickRow extends StatelessWidget {
 String _categoryPathLabel(ActivityPickerModel model, String? categoryId) {
   if (categoryId == null) return '';
   final chain = model.ancestorChain[categoryId] ?? const [];
-  return chain.join(' / ');
+  if (chain.isNotEmpty) return chain.join(' / ');
+  return model.categories.where((c) => c.id == categoryId).firstOrNull?.name ??
+      '';
+}
+
+/// 下拉项里的分类色点，编辑分类归属时用于区分不同分类。
+Widget _categoryDot(int color) {
+  return Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(color: Color(color), shape: BoxShape.circle),
+  );
 }
 
 /// 下拉：根分类（null）+ 全部分类（路径标签）。
@@ -84,16 +101,27 @@ class _CategoryDropdown extends StatelessWidget {
     final items = [
       DropdownMenuItem<String?>(
         value: null,
-        child: Text('— ${l10n.rootCategory} —', style: const TextStyle(fontSize: 13)),
+        child: Text(
+          '— ${l10n.rootCategory} —',
+          style: const TextStyle(fontSize: 13),
+        ),
       ),
       for (final c in model.categories)
         if (!excludeIds.contains(c.id))
           DropdownMenuItem<String?>(
             value: c.id,
-            child: Text(
-              _categoryPathLabel(model, c.id),
-              style: const TextStyle(fontSize: 13),
-              overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                _categoryDot(c.color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _categoryPathLabel(model, c.id),
+                    style: const TextStyle(fontSize: 13),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
           ),
     ];
@@ -179,9 +207,13 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
   late final TextEditingController _name = TextEditingController(
     text: widget.activity?.name ?? '',
   );
-  late int _color = widget.activity?.color ?? ActivityPalette.of(ActivityPalette.all.first, dark: false);
-  late bool _oneOff = widget.initialOneOff ?? widget.activity?.isOneOff ?? false;
-  late String? _mainCategoryId = widget.initialMainCategoryId ??
+  late int _color =
+      widget.activity?.color ??
+      ActivityPalette.of(ActivityPalette.all.first, dark: false);
+  late bool _oneOff =
+      widget.initialOneOff ?? widget.activity?.isOneOff ?? false;
+  late String? _mainCategoryId =
+      widget.initialMainCategoryId ??
       widget.model.primaryCategoryIdByActivity[widget.activity?.id];
   late final Set<String> _secondary = {
     ...?widget.model.categoryIdsByActivity[widget.activity?.id],
@@ -202,13 +234,15 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
     if (activity == null) {
       final onCreate = events.onCreateActivity;
       if (onCreate == null) return;
-      ok = await onCreate(ActivityDraft(
-        name: _name.text,
-        color: _color,
-        oneOff: _oneOff,
-        mainCategoryId: _mainCategoryId,
-        secondaryCategoryIds: _secondary.toList(),
-      ));
+      ok = await onCreate(
+        ActivityDraft(
+          name: _name.text,
+          color: _color,
+          oneOff: _oneOff,
+          mainCategoryId: _mainCategoryId,
+          secondaryCategoryIds: _secondary.toList(),
+        ),
+      );
     } else {
       final onEdit = events.onEditActivity;
       if (onEdit == null) return;
@@ -218,6 +252,24 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
         isOneOff: _oneOff,
       );
       ok = await onEdit(updated);
+      if (ok) {
+        final syncCategories = events.onEditActivityCategories;
+        if (syncCategories != null) {
+          final secondary = _secondary
+              .where((id) => id != _mainCategoryId)
+              .toList();
+          final categoriesOk = await syncCategories(
+            activity.id,
+            _mainCategoryId,
+            secondary,
+          );
+          if (!mounted) return;
+          if (!categoriesOk) {
+            setState(() => _error = AppLocalizations.of(context)!.createFailed);
+            return;
+          }
+        }
+      }
     }
     if (!mounted) return;
     if (ok) {
@@ -231,79 +283,101 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final media = MediaQuery.of(context);
+    // 移动端长按进入编辑时，分类/副分类会把表单撑得很高；限制内容区高度，
+    // 超出部分在表单内部滚动，不再遮住页面绝大部分。
+    final maxHeight = math.min(
+      520.0,
+      (media.size.height - media.viewInsets.bottom) * 0.62,
+    );
     return AlertDialog(
       title: Text(widget.activity == null ? l10n.newActivity : l10n.edit),
-      content: SizedBox(
-        width: 360,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  controller: _name,
-                  autofocus: true,
-                  decoration: InputDecoration(labelText: l10n.name),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? l10n.activityNameRequired : null,
-                ),
-                const SizedBox(height: 14),
-                Text(l10n.color, style: theme.textTheme.labelMedium),
-                const SizedBox(height: 8),
-                ColorPickRow(selected: _color, onSelected: (v) => setState(() => _color = v)),
-                const SizedBox(height: 14),
-                // 持续 / 临时二选一
-                Row(
-                  children: [
-                    AppChip(
-                      label: l10n.ongoing,
-                      selected: !_oneOff,
-                      onTap: () => setState(() => _oneOff = false),
-                    ),
-                    const SizedBox(width: 8),
-                    AppChip(
-                      label: l10n.oneOff,
-                      selected: _oneOff,
-                      onTap: () => setState(() => _oneOff = true),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: _name,
+                    autofocus: true,
+                    decoration: InputDecoration(labelText: l10n.name),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? l10n.activityNameRequired
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(l10n.color, style: theme.textTheme.labelMedium),
+                  const SizedBox(height: 8),
+                  ColorPickRow(
+                    selected: _color,
+                    onSelected: (v) => setState(() => _color = v),
+                  ),
+                  const SizedBox(height: 14),
+                  // 持续 / 临时二选一
+                  Row(
+                    children: [
+                      AppChip(
+                        label: l10n.ongoing,
+                        selected: !_oneOff,
+                        onTap: () => setState(() => _oneOff = false),
+                      ),
+                      const SizedBox(width: 8),
+                      AppChip(
+                        label: l10n.oneOff,
+                        selected: _oneOff,
+                        onTap: () => setState(() => _oneOff = true),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _CategoryDropdown(
+                    model: widget.model,
+                    value: _mainCategoryId,
+                    label: l10n.primaryCategory,
+                    onChanged: (v) => setState(() => _mainCategoryId = v),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '${l10n.secondaryCategories}（${_secondary.length}）',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final c in widget.model.categories)
+                        if (c.id != _mainCategoryId)
+                          AppChip(
+                            label: c.name,
+                            dotColor: Color(c.color),
+                            selected: _secondary.contains(c.id),
+                            onTap: () => setState(() {
+                              _secondary.contains(c.id)
+                                  ? _secondary.remove(c.id)
+                                  : _secondary.add(c.id);
+                            }),
+                          ),
+                    ],
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: theme.colorScheme.error,
+                        fontSize: 12,
+                      ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 14),
-                _CategoryDropdown(
-                  model: widget.model,
-                  value: _mainCategoryId,
-                  label: l10n.primaryCategory,
-                  onChanged: (v) => setState(() => _mainCategoryId = v),
-                ),
-                const SizedBox(height: 14),
-                Text('${l10n.secondaryCategories}（${_secondary.length}）',
-                    style: theme.textTheme.labelMedium),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final c in widget.model.categories)
-                      if (c.id != _mainCategoryId)
-                        AppChip(
-                          label: c.name,
-                          selected: _secondary.contains(c.id),
-                          onTap: () => setState(() {
-                            _secondary.contains(c.id)
-                                ? _secondary.remove(c.id)
-                                : _secondary.add(c.id);
-                          }),
-                        ),
-                  ],
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 10),
-                  Text(_error!,
-                      style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -313,7 +387,10 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
           onPressed: () => Navigator.of(context).pop(false),
           child: Text(l10n.cancel),
         ),
-        FilledButton(onPressed: _submit, child: Text(widget.activity == null ? l10n.create : l10n.save)),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(widget.activity == null ? l10n.create : l10n.save),
+        ),
       ],
     );
   }
@@ -382,12 +459,13 @@ class _CategoryFormDialog extends StatefulWidget {
 
 class _CategoryFormDialogState extends State<_CategoryFormDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _name =
-      TextEditingController(text: widget.category?.name ?? '');
-  late int _color = widget.category?.color ??
+  late final TextEditingController _name = TextEditingController(
+    text: widget.category?.name ?? '',
+  );
+  late int _color =
+      widget.category?.color ??
       ActivityPalette.of(ActivityPalette.all.first, dark: false);
-  late String? _parentId =
-      widget.initialParentId ?? widget.category?.parentId;
+  late String? _parentId = widget.initialParentId ?? widget.category?.parentId;
   String? _error;
 
   @override
@@ -403,11 +481,9 @@ class _CategoryFormDialogState extends State<_CategoryFormDialog> {
     if (category == null) {
       final onCreate = widget.events.onCreateCategory;
       if (onCreate == null) return;
-      ok = await onCreate(CategoryDraft(
-        name: _name.text,
-        color: _color,
-        parentId: _parentId,
-      ));
+      ok = await onCreate(
+        CategoryDraft(name: _name.text, color: _color, parentId: _parentId),
+      );
     } else {
       final onEdit = widget.events.onEditCategory;
       if (onEdit == null) return;
@@ -434,48 +510,65 @@ class _CategoryFormDialogState extends State<_CategoryFormDialog> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final media = MediaQuery.of(context);
+    // 编辑时父分类下拉可展开很长；限制内容高度，避免遮住页面。
+    final maxHeight = math.min(
+      420.0,
+      (media.size.height - media.viewInsets.bottom) * 0.55,
+    );
     // 编辑时父分类可选集合排除自身与子孙（防成环，契约无环不变量）。
     final descendants = widget.category == null
         ? const <String>{}
         : (widget.model.descendantsOf[widget.category!.id] ??
-            <String>{widget.category!.id});
+              <String>{widget.category!.id});
     return AlertDialog(
       title: Text(widget.category == null ? l10n.newCategory : l10n.edit),
-      content: SizedBox(
-        width: 320,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  controller: _name,
-                  autofocus: true,
-                  decoration: InputDecoration(labelText: l10n.name),
-                  validator: (v) => (v == null || v.trim().isEmpty)
-                      ? l10n.activityNameRequired
-                      : null,
-                ),
-                const SizedBox(height: 14),
-                Text(l10n.color, style: theme.textTheme.labelMedium),
-                const SizedBox(height: 8),
-                ColorPickRow(selected: _color, onSelected: (v) => setState(() => _color = v)),
-                const SizedBox(height: 14),
-                _CategoryDropdown(
-                  model: widget.model,
-                  value: _parentId,
-                  label: l10n.parentCategory,
-                  excludeIds: descendants,
-                  onChanged: (v) => setState(() => _parentId = v),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 10),
-                  Text(_error!,
-                      style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SizedBox(
+          width: 320,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: _name,
+                    autofocus: true,
+                    decoration: InputDecoration(labelText: l10n.name),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? l10n.activityNameRequired
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(l10n.color, style: theme.textTheme.labelMedium),
+                  const SizedBox(height: 8),
+                  ColorPickRow(
+                    selected: _color,
+                    onSelected: (v) => setState(() => _color = v),
+                  ),
+                  const SizedBox(height: 14),
+                  _CategoryDropdown(
+                    model: widget.model,
+                    value: _parentId,
+                    label: l10n.parentCategory,
+                    excludeIds: descendants,
+                    onChanged: (v) => setState(() => _parentId = v),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                        color: theme.colorScheme.error,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

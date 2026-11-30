@@ -33,6 +33,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navSettings => 'Settings';
 
   @override
+  String get resizeSidebar => 'Drag to resize sidebar';
+
+  @override
   String get pagePlaceholder =>
       'Skeleton placeholder — filled by later modules';
 
@@ -1035,6 +1038,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get timerCategoryEmpty => 'No activities in this category';
+
+  @override
+  String get timerNoCategories => 'No categories';
+
+  @override
+  String get categoryManagerHint =>
+      'Drag activities onto a category; tap a category to edit';
+
+  @override
+  String get categoryManagerMobileHint =>
+      'Long-press a card to drag it into a category; swipe to scroll';
+
+  @override
+  String get categoryManagerExpand => 'Expand';
+
+  @override
+  String get categoryManagerCollapse => 'Collapse';
+
+  @override
+  String get categoryManagerRemoveActivity => 'Remove from category';
+
+  @override
+  String get categoryManagerCategories => 'Categories';
+
+  @override
+  String get categoryManagerActivities => 'Activities';
+
+  @override
+  String get categoryManagerNoActivities => 'No activities';
 
   @override
   String get todayTotalDuration => 'Total time';

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../api/platform/android_tracking.dart' show AndroidTrackingBridge;
 import '../components/global_timer_bar.dart';
+import '../components/resizable_split_view.dart';
 import '../constants/layout.dart';
 import '../constants/storage_keys.dart';
 import '../l10n/app_localizations.dart';
@@ -20,13 +21,15 @@ import '../stores/update_store.dart' show UpdateState;
 import '../viewmodels/activity.dart';
 import '../viewmodels/commands/command_invocation.dart';
 import '../viewmodels/profile_settings.dart' show ReminderMethod;
+import 'timer_activity_picker.dart';
 
 /// 应用壳（阶段 4 批次 1，契约 §3）：5 主页面导航 + 全局计时条 + 撤销/重做。
 ///
 /// 布局（design/DESIGN_LANG.md 断点映射，Material 逻辑像素实现）：
-/// - **宽屏 ≥ [wideBreakpoint]（840，对应 design min-[840px]）**：左侧固定
+/// - **宽屏 ≥ [wideBreakpoint]（840，对应 design min-[840px]）**：左侧默认
 ///   232px 侧向导航（品牌 TimeTrack + 5 项图标+文字 + 分隔线下的撤销/重做
-///   按钮组 + 底部同步状态小字），右侧主内容列底部装配全局计时条；
+///   按钮组 + 底部同步状态小字），侧栏与内容之间为可拖拽分隔线（200–360px），
+///   右侧主内容列底部装配全局计时条；
 /// - **< 840（中宽/紧凑）**：底部 NavigationBar 5 项（图标+文字）；计时条
 ///   叠置在底部导航**上方**（两层叠置，契约 §3.2）。
 ///
@@ -37,10 +40,10 @@ import '../viewmodels/profile_settings.dart' show ReminderMethod;
 /// - **"未在记录"判定**：数据层 stop 语义 = 切到"未分配"活动（此后仍存在
 ///   运行条目），故按运行条目的 activityId 是否未分配活动区分记录中/未记录——
 ///   异步查一次、按 entry id 校验后缓存（不每帧查库）；
-/// - **停止/切换动作**：stop 已接线——经 [CommandDispatcher] 指令通道分发
-///   （铁律 7 统一通道），结果由**壳层统一弹 Snackbar**（契约 §2.6/§3.5，
-///   各页不自造反馈语义）；switch 按钮禁用 + tooltip 说明（批次 2 提供
-///   活动选择器，避免半成品选择器）；
+/// - **停止/切换动作**：均接线经 [CommandDispatcher] 指令通道分发
+///   （铁律 7 统一通道），切换复用计时页同款活动选择器
+///   （`showTimerActivityPicker`）；结果由**壳层统一弹 Snackbar**
+///   （契约 §2.6/§3.5，各页不自造反馈语义）；
 /// - **撤销/重做**（桌面常驻，契约 §3.4）：接 [UndoStore]（canUndo/canRedo/
 ///   lastUndoLabel/lastRedoLabel），tooltip 用 ARB undoWithLabel/redoWithLabel，
 ///   禁用时给中性提示（不可用原因语义批次 5 补全——含冲突校验原因与移动端
@@ -62,6 +65,9 @@ class _AppShellState extends ConsumerState<AppShell>
   /// （防每帧查库）。
   String? _checkedActivityId;
   bool _entryIsUnassigned = false;
+
+  /// 侧栏宽度（仅宽屏；拖拽后写入，用于宽窄切换/重建时保留本会话选择）。
+  double _sideNavWidth = _SideNav.width;
 
   // ---------------------------------------------------------------------------
   // 批次 5c：弹窗体系（可疑条目 / 提醒 / 更新提示）
@@ -785,6 +791,7 @@ class _AppShellState extends ConsumerState<AppShell>
       (_, _) => unawaited(_syncAndroidService()),
     );
     final shell = widget.navigationShell;
+    final l10n = AppLocalizations.of(context)!;
     final isWide = MediaQuery.sizeOf(context).width >= AppShell.wideBreakpoint;
     final content = Expanded(child: shell);
     final banner = Consumer(
@@ -798,25 +805,31 @@ class _AppShellState extends ConsumerState<AppShell>
     );
     return Scaffold(
       body: isWide
-          ? Row(
-              children: [
-                _SideNav(
-                  shell: shell,
-                  onUndo: () => _dispatch(CommandInvocation(name: 'undo')),
-                  onRedo: () => _dispatch(CommandInvocation(name: 'redo')),
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      banner,
-                      // 内容宽度由各页面用 PageFrame 自行声明（旧实现全壳
-                      // 统一 max-w-5xl，宽屏时代计时/统计无法铺开）。
-                      Expanded(child: shell),
-                      _buildTimerBar(compact: false),
-                    ],
-                  ),
-                ),
-              ],
+          ? ResizableSplitView(
+              key: const ValueKey('shell-resize-split'),
+              handleKey: const ValueKey('shell-splitter-handle'),
+              initialStartExtent: _sideNavWidth,
+              minStartExtent: 200,
+              maxStartExtent: 360,
+              // 内容区至少保留 600px，避免侧栏拖宽后页面自身断点仍按窗口
+              // 宽度走宽屏分支而挤爆；窗口不够宽时自动收窄可拖范围。
+              minEndExtent: 600,
+              semanticLabel: l10n.resizeSidebar,
+              onStartExtentChanged: (value) => _sideNavWidth = value,
+              start: _SideNav(
+                shell: shell,
+                onUndo: () => _dispatch(CommandInvocation(name: 'undo')),
+                onRedo: () => _dispatch(CommandInvocation(name: 'redo')),
+              ),
+              end: Column(
+                children: [
+                  banner,
+                  // 内容宽度由各页面用 PageFrame 自行声明（旧实现全壳
+                  // 统一 max-w-5xl，宽屏时代计时/统计无法铺开）。
+                  Expanded(child: shell),
+                  _buildTimerBar(compact: false),
+                ],
+              ),
             )
           : Column(
               children: [
@@ -972,8 +985,16 @@ class _AppShellState extends ConsumerState<AppShell>
           onStop: canStop
               ? () => _dispatch(CommandInvocation(name: 'stop'))
               : null,
-          // 批次 2：活动选择器接入后启用（当前禁用 + tooltip 说明）。
-          onSwitch: null,
+          onSwitch: canStop
+              ? () => showTimerActivityPicker(
+                  context,
+                  ref,
+                  currentActivityId: snap.activityId,
+                  onSelect: (activity) => _dispatch(
+                    CommandInvocation(name: 'switch', args: [activity.name]),
+                  ),
+                )
+              : null,
           onOpenTimer: () => widget.navigationShell.goBranch(0),
         );
       },
@@ -1087,7 +1108,8 @@ List<_NavSpec> _navSpecs(AppLocalizations l10n) {
   ];
 }
 
-/// 侧向导航（≥ 840，固定 232px；品牌 + 导航 + 撤销/重做 + 同步状态）。
+/// 侧向导航（≥ 840，默认 232px，外框由可拖拽分隔线布局约束；品牌 + 导航 +
+/// 撤销/重做 + 同步状态）。
 class _SideNav extends StatelessWidget {
   const _SideNav({
     required this.shell,
@@ -1098,7 +1120,8 @@ class _SideNav extends StatelessWidget {
   final VoidCallback onUndo;
   final VoidCallback onRedo;
 
-  static const double width = 232; // design：w-[232px]
+  /// 设计默认宽度；实际宽度由 [ResizableSplitView] 控制。
+  static const double width = 232;
 
   @override
   Widget build(BuildContext context) {
@@ -1108,11 +1131,8 @@ class _SideNav extends StatelessWidget {
     final specs = _navSpecs(l10n);
 
     return Container(
-      width: width,
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(right: BorderSide(color: scheme.outline)),
-      ),
+      key: const ValueKey('shell-side-nav'),
+      decoration: BoxDecoration(color: scheme.surface),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

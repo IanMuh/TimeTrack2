@@ -190,11 +190,14 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_GETMINMAXINFO: {
       // 最小窗口尺寸 960x640（逻辑像素，按 DPI 缩放）：低于该尺寸时
       // 多列布局与设置主从布局都无法保持可用宽度（见 docs/UI重建方案.md）。
-      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
-      const double scale_factor =
-          FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
-      info->ptMinTrackSize.x = Scale(960, scale_factor);
-      info->ptMinTrackSize.y = Scale(640, scale_factor);
+      // `--no-window-min-size` 预览开关可解除，便于拖到手机宽度检查移动布局。
+      if (minimum_size_enabled_) {
+        auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        const double scale_factor =
+            FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+        info->ptMinTrackSize.x = Scale(960, scale_factor);
+        info->ptMinTrackSize.y = Scale(640, scale_factor);
+      }
       return 0;
     }
 
@@ -272,6 +275,10 @@ HWND Win32Window::GetHandle() {
 
 void Win32Window::SetQuitOnClose(bool quit_on_close) {
   quit_on_close_ = quit_on_close;
+}
+
+void Win32Window::SetMinimumSizeEnabled(bool enabled) {
+  minimum_size_enabled_ = enabled;
 }
 
 bool Win32Window::OnCreate() {

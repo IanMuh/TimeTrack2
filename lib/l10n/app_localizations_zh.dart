@@ -33,6 +33,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navSettings => '设置';
 
   @override
+  String get resizeSidebar => '拖动调整侧栏宽度';
+
+  @override
   String get pagePlaceholder => '骨架占位——此区域由后续模块填充';
 
   @override
@@ -1020,6 +1023,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get timerCategoryEmpty => '此分类暂无活动';
+
+  @override
+  String get timerNoCategories => '暂无分类';
+
+  @override
+  String get categoryManagerHint => '拖动事项到分类，点击分类直接编辑';
+
+  @override
+  String get categoryManagerMobileHint => '长按卡片拖动归类，上下滑动浏览';
+
+  @override
+  String get categoryManagerExpand => '展开';
+
+  @override
+  String get categoryManagerCollapse => '折叠';
+
+  @override
+  String get categoryManagerRemoveActivity => '移出分类';
+
+  @override
+  String get categoryManagerCategories => '分类';
+
+  @override
+  String get categoryManagerActivities => '事项';
+
+  @override
+  String get categoryManagerNoActivities => '暂无事项';
 
   @override
   String get todayTotalDuration => '总时长';

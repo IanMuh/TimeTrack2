@@ -97,6 +97,7 @@ class ActivityPickerEvents {
     this.onCreateActivity,
     this.onCreateCategory,
     this.onEditActivity,
+    this.onEditActivityCategories,
     this.onEditCategory,
     this.onDeleteCategory,
   });
@@ -112,6 +113,17 @@ class ActivityPickerEvents {
 
   /// 编辑活动；返回 true=成功。
   final Future<bool> Function(Activity activity)? onEditActivity;
+
+  /// 编辑活动时同步主/副分类关联；返回 true=成功。
+  ///
+  /// 与 [onEditActivity] 拆分：活动本体与分类链接由不同仓储写入，调用方可在
+  /// 本体更新成功后继续落链接；旧调用方不传时只更新名称/颜色。
+  final Future<bool> Function(
+    String activityId,
+    String? primaryCategoryId,
+    List<String> secondaryCategoryIds,
+  )?
+  onEditActivityCategories;
 
   /// 编辑分类；返回 true=成功。
   final Future<bool> Function(ActivityCategory category)? onEditCategory;
@@ -170,6 +182,12 @@ Future<void> showActivityCategoryPicker(
     ),
   );
   if (asSheet) {
+    // 移动端限制抽屉高度：86% 会遮住页面绝大部分内容；上限 560 且不超过
+    // 视口 68%，列表仍可内部滚动，长按进入选择器时能保留页面上下文。
+    final sheetHeight = math.min(
+      560.0,
+      MediaQuery.sizeOf(context).height * 0.68,
+    );
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -178,10 +196,7 @@ Future<void> showActivityCategoryPicker(
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.86,
-        child: host,
-      ),
+      builder: (_) => SizedBox(height: sheetHeight, child: host),
     );
   }
   return showDialog<void>(

@@ -4,7 +4,10 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
-import 'package:timetrack2/data/database/app_database.dart' hide TimeEntries;
+import 'package:timetrack2/data/database/app_database.dart'
+    hide TimeEntries, ProfileSettings;
+import 'package:timetrack2/data/repositories/settings_repository.dart';
+import 'package:timetrack2/viewmodels/profile_settings.dart';
 
 /// schema v1 → v2 迁移冒烟（模块 2c'）：
 /// v1 库（TimeEntries 无 is_auto 列、无 tracking_rules 表）升级后——
@@ -121,8 +124,8 @@ void main() {
       ''');
       db.close(); // sqlite3 Database.close（非 drift 的 dispose）
 
-      // AppDatabase 打开：schemaVersion=2 触发 onUpgrade（addColumn is_auto +
-      // createTable tracking_rules）。
+      // AppDatabase 打开：schemaVersion=4 触发 onUpgrade（addColumn is_auto +
+      // createTable tracking_rules + profile_settings 通用偏好列 + v4 列名修复）。
       final appDb = AppDatabase(NativeDatabase(file));
       try {
         // **迁移后 schema 不变量（r1）**：仅"能读写"不足以证明迁移正确——
@@ -130,7 +133,7 @@ void main() {
         final version = (await appDb.customSelect('PRAGMA user_version')
                 .getSingle())
             .data['user_version'];
-        expect(version, 3, reason: '迁移后 user_version 必须为 3');
+        expect(version, 4, reason: '迁移后 user_version 必须为 4');
         final teCols = await appDb.customSelect(
                 'PRAGMA table_info(time_entries)')
             .get();
@@ -181,11 +184,26 @@ void main() {
         expect(psColNames, containsAll(<String>{
           'theme_mode',
           'week_start_day',
-          'use_24_hour_format',
+          'use24_hour_format',
           'default_record_minutes',
           'quick_reminder_enabled',
           'background_tracking_enabled',
         }), reason: 'v3 迁移必须补齐 profile_settings 通用偏好 6 列');
+        expect(psColNames, isNot(contains('use_24_hour_format')),
+            reason: 'v3 曾把列名写成 use_24_hour_format（drift 生成名为 '
+                'use24_hour_format），v4 迁移必须不留错误列');
+        // **v4 修复核心回归**：v3 列名错误时 SettingsStore.save 全部抛
+        // "no column named use24_hour_format"，设置页（含暗色模式）静默失效。
+        // 迁移后设置必须能真正落库并读回。
+        final settingsRepo = SettingsRepository(database: appDb);
+        final saved = await settingsRepo.save(
+          ProfileSettings.defaults().copyWith(themeMode: ThemeModeSetting.dark),
+        );
+        expect(saved.isSuccess, isTrue,
+            reason: '迁移后设置写入必须成功（v4 修复的设置页失效 bug）');
+        final persisted = await settingsRepo.settings();
+        expect(persisted.requireValue().themeMode, ThemeModeSetting.dark,
+            reason: '暗色模式偏好落库后可读回');
         final enabledCol =
             trCols.firstWhere((c) => c.data['name'] == 'enabled');
         expect(enabledCol.data['dflt_value'], '1',
@@ -262,7 +280,7 @@ void main() {
         // 重开会走 onCreate（表已存在抛错）而非 _ensureIndexes 补齐，用例
         // 报错而非真实覆盖 r3 修复场景。
         final v2 = raw.select('PRAGMA user_version').first['user_version'];
-        expect(v2, 3, reason: '种子库必须为 v3（SELECT 1 触发建库生效）');
+        expect(v2, 4, reason: '种子库必须为 v4（SELECT 1 触发建库生效）');
         // **前置断言（r6）**：DROP 前先确认索引确实存在——若 SELECT 1 未触发
         // 建库（user_version 仍 0），DROP 是空操作、afterDrop 恒空，自校验
         // 假通过且重开走 onCreate 而非 _ensureIndexes 补齐（正是要防的场景）。
@@ -307,6 +325,72 @@ void main() {
         expect(syncIndexCols.map((r) => r.data['name']).toList(),
             ['user_id', 'updated_at'],
             reason: '补齐的索引列定义正确（(user_id, updated_at)）');
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
+  test('v3 错误列名存量库：v4 迁移原地修复 use24_hour_format 且设置可写', () async {
+    // **真实故障场景（用户反馈“无法使用暗色模式”）**：v3 迁移把
+    // use24HourFormat 手写成 use_24_hour_format，已升级到 v3 的库因此每次
+    // SettingsStore.save 都抛 "no column named use24_hour_format"——
+    // profile_settings 连行都写不进去，设置页所有修改静默丢失。
+    // 本用例把 v4 库人工倒回该 buggy 状态，重开触发 v4 修复：错误列名改回
+    // drift 期望名、旧值保留、设置写入恢复。
+    final dir = Directory.systemTemp.createTempSync('timetrack-migrate3');
+    final file = File('${dir.path}/v3-broken.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      // drift 惰性建库：SELECT 1 触发 onCreate（含全部表/索引）。
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        final v = raw.select('PRAGMA user_version').first['user_version'];
+        expect(v, 4, reason: '种子库必须为 v4（SELECT 1 触发建库生效）');
+        // 人工倒回 buggy v3：正确列名 → v3 迁移写错的列名。
+        raw.execute('ALTER TABLE profile_settings RENAME COLUMN '
+            'use24_hour_format TO use_24_hour_format');
+        raw.execute('PRAGMA user_version = 3');
+        final broken = raw.select("SELECT 1 FROM pragma_table_info("
+            "'profile_settings') WHERE name = 'use_24_hour_format'");
+        expect(broken, isNotEmpty, reason: 'buggy v3 状态模拟必须生效（防空转）');
+      } finally {
+        try {
+          raw.close();
+        } catch (_) {
+          // 句柄异常时忽略（原始断言优先）
+        }
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        final cols = await reopened
+            .customSelect('PRAGMA table_info(profile_settings)')
+            .get();
+        final names = cols.map((c) => c.data['name']).toSet();
+        expect(names, contains('use24_hour_format'),
+            reason: 'v4 迁移必须把错误列名改回 drift 生成名');
+        expect(names, isNot(contains('use_24_hour_format')));
+        final repo = SettingsRepository(database: reopened);
+        final saved = await repo.save(
+          ProfileSettings.defaults().copyWith(themeMode: ThemeModeSetting.dark),
+        );
+        expect(saved.isSuccess, isTrue,
+            reason: '修复后设置写入成功（暗色模式可用）');
+        final persisted = await repo.settings();
+        expect(persisted.requireValue().themeMode, ThemeModeSetting.dark);
       } finally {
         await reopened.close();
       }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../components/activity_color_dot.dart';
 import '../components/tnum_text.dart';
+import '../constants/layout.dart';
 import '../l10n/app_localizations.dart';
 
 /// 计时页子件：缺口圆环焦点区 + 紧凑活动区。
@@ -11,8 +12,14 @@ import '../l10n/app_localizations.dart';
 /// 环：固定缺口的圆弧（缺口在正下方），白天模式蓝绿、夜间模式青绿；运行中
 /// 一段高亮沿弧从左往右循环传递（由 1Hz tick 驱动的 1s 线性补间，无无限
 /// AnimationController，测试可收敛），停止后高亮停在起始位置并压暗。
+///
+/// 暗色底上亮色本身已经很醒目：底弧要压暗、彗星核心要提亮并让柔光跟随彗星，
+/// 否则整圈一起亮，沿弧传递的高光几乎看不出来（白天底弧在浅底上很淡，
+/// 不需要这套补偿）。
 
-/// 会话焦点区：宽屏为「环 + 右侧控制栏」横排，窄屏为环 + 统计行 + 按钮。
+/// 会话焦点区：任何宽度都是「环 + 右侧控制栏」横排。宽屏使用完整控制栏；
+/// 窄屏左右各占一半，环在左半区居中，统计与操作在右半区居中，中间不加
+/// 分隔线。正文很窄时圆环等比缩小，按钮空间不足会自动换行。
 class TimerFocusSection extends StatelessWidget {
   const TimerFocusSection({
     super.key,
@@ -46,44 +53,73 @@ class TimerFocusSection extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 1024;
-        final ringSize = wide
-            ? 236.0
-            : (constraints.maxWidth >= 600 ? 196.0 : 168.0);
-        final ring = _SessionRing(
-          size: ringSize,
-          recording: recording,
-          elapsed: elapsed,
-          runningName: runningName,
-          runningColor: runningColor,
-          l10n: l10n,
-        );
+        // 桌面壳层断点（840）且内容宽足够才使用 262px 的完整控制栏；侧栏可
+        // 拖宽后窗口 ≥840 但正文可能只剩 ~550px，520 = 196 环 + 40 间距 +
+        // 262 控制栏 + 余量。其余情况仍横排，只是左右各占一半并使用紧凑控制栏。
+        final wide =
+            MediaQuery.sizeOf(context).width >= AppBreakpoints.expanded &&
+            constraints.maxWidth >= 520;
 
         if (wide) {
           return Padding(
+            key: const ValueKey('timer-focus-wide'),
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                ring,
+                _ring(constraints.maxWidth >= 900 ? 236 : 196),
                 const SizedBox(width: 40),
                 SizedBox(width: 262, child: _controls(context, scheme)),
               ],
             ),
           );
         }
-        return Column(
-          children: [
-            const SizedBox(height: 4),
-            ring,
-            const SizedBox(height: 12),
-            _statsRow(scheme),
-            const SizedBox(height: 14),
-            _buttons(scheme),
-            const SizedBox(height: 4),
-          ],
+
+        // 移动端：环与控制栏左右并列，各占一半宽度；整行按较高一侧撑开，
+        // 两半内部各自居中，中间不加分隔线。正文 < 520 时缩小圆环并启用
+        // 紧凑统计/按钮。
+        final compact = constraints.maxWidth < 520;
+        final narrowRingSize = compact
+            ? (constraints.maxWidth * 0.38).clamp(120.0, 168.0)
+            : 196.0;
+        return Padding(
+          key: const ValueKey('timer-focus-narrow'),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  key: const ValueKey('timer-focus-ring-section'),
+                  child: Center(child: _ring(narrowRingSize)),
+                ),
+                Expanded(
+                  key: const ValueKey('timer-focus-controls-section'),
+                  child: Center(
+                    child: compact
+                        ? _compactControls(scheme)
+                        : _controls(context, scheme),
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
+    );
+  }
+
+  Widget _ring(double size) {
+    return KeyedSubtree(
+      key: const ValueKey('timer-session-ring'),
+      child: _SessionRing(
+        size: size,
+        recording: recording,
+        elapsed: elapsed,
+        runningName: runningName,
+        runningColor: runningColor,
+        l10n: l10n,
+      ),
     );
   }
 
@@ -99,7 +135,7 @@ class TimerFocusSection extends StatelessWidget {
     );
   }
 
-  /// 宽屏：两行「标签 / 值」；窄屏：一行 Wrap。
+  /// 宽屏控制栏：两行「标签 / 值」。
   Widget _statsColumn(ColorScheme scheme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,19 +147,26 @@ class TimerFocusSection extends StatelessWidget {
     );
   }
 
-  Widget _statLine(ColorScheme scheme, String label, String value) {
+  Widget _statLine(
+    ColorScheme scheme,
+    String label,
+    String value, {
+    double labelSize = 13,
+    double valueSize = 16,
+    double gap = 10,
+  }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           label,
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+          style: TextStyle(fontSize: labelSize, color: scheme.onSurfaceVariant),
         ),
-        const SizedBox(width: 10),
+        SizedBox(width: gap),
         TnumText(
           value,
           style: TextStyle(
-            fontSize: 16,
+            fontSize: valueSize,
             fontWeight: FontWeight.w600,
             color: scheme.onSurface,
           ),
@@ -132,42 +175,84 @@ class TimerFocusSection extends StatelessWidget {
     );
   }
 
-  Widget _statsRow(ColorScheme scheme) {
+  /// 窄屏控制栏：统计两行 + 紧凑按钮，整体在半区内居中。
+  Widget _compactControls(ColorScheme scheme) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _statLine(
+          scheme,
+          l10n.timerTodayTotal,
+          _hm(todayTotal),
+          labelSize: 12,
+          valueSize: 14,
+          gap: 8,
+        ),
+        const SizedBox(height: 5),
+        _statLine(
+          scheme,
+          l10n.timerTodaySessions,
+          '$todaySessions',
+          labelSize: 12,
+          valueSize: 14,
+          gap: 8,
+        ),
+        const SizedBox(height: 12),
+        _compactButtons(scheme),
+      ],
+    );
+  }
+
+  Widget _compactButtons(ColorScheme scheme) {
+    final buttons = <Widget>[
+      if (recording) ...[
+        OutlinedButton.icon(
+          onPressed: onStop,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: scheme.error,
+            side: BorderSide(color: scheme.outlineVariant),
+            minimumSize: const Size(0, 38),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: const TextStyle(fontSize: 13),
+            shape: const StadiumBorder(),
+          ),
+          icon: const Icon(Icons.stop_rounded, size: 15),
+          label: Text(l10n.stop),
+        ),
+        FilledButton.icon(
+          onPressed: onSwitch,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 38),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: const TextStyle(fontSize: 13),
+            shape: const StadiumBorder(),
+          ),
+          icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+          label: Text(l10n.switchActivity),
+        ),
+      ] else
+        FilledButton.icon(
+          onPressed: onStart,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: const TextStyle(fontSize: 13),
+            shape: const StadiumBorder(),
+          ),
+          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+          label: Text(l10n.timerStartRecording),
+        ),
+    ];
+    // 极窄/大字号下两个按钮放不进半区时自动换行，而不是溢出。
     return Wrap(
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(
-          l10n.timerTodayTotal,
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(width: 6),
-        TnumText(
-          _hm(todayTotal),
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(width: 16),
-        Container(width: 1, height: 12, color: scheme.outlineVariant),
-        const SizedBox(width: 16),
-        Text(
-          l10n.timerTodaySessions,
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(width: 6),
-        TnumText(
-          '$todaySessions',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(width: 10),
-        Tooltip(
-          message: l10n.timerSwitchHint,
-          child: Icon(
-            Icons.info_outline,
-            size: 14,
-            color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-          ),
-        ),
-      ],
+      spacing: 8,
+      runSpacing: 8,
+      children: buttons,
     );
   }
 
@@ -283,6 +368,7 @@ class _SessionRing extends StatelessWidget {
                 phase: animatedPhase,
                 running: recording,
                 colors: palette,
+                dark: dark,
               ),
               child: Center(
                 child: Padding(
@@ -376,11 +462,13 @@ class _RingPainter extends CustomPainter {
     required this.phase,
     required this.running,
     required this.colors,
+    required this.dark,
   });
 
   final double phase;
   final bool running;
   final List<Color> colors;
+  final bool dark;
 
   /// 固定缺口：正下方 22% 周长。
   static const double _gap = 0.22 * 2 * math.pi;
@@ -396,7 +484,8 @@ class _RingPainter extends CustomPainter {
     final start = math.pi / 2 + _gap / 2;
     final sweep = 2 * math.pi - _gap;
 
-    // 底弧：两色低透明度渐变。
+    // 底弧：两色低透明度渐变。暗色底要压得更暗，给高光留出亮度差。
+    final baseAlpha = running ? (dark ? 0.20 : 0.38) : (dark ? 0.12 : 0.22);
     final base = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
@@ -404,8 +493,8 @@ class _RingPainter extends CustomPainter {
       ..shader = SweepGradient(
         transform: GradientRotation(start),
         colors: [
-          colors[0].withValues(alpha: running ? 0.38 : 0.22),
-          colors[1].withValues(alpha: running ? 0.38 : 0.22),
+          colors[0].withValues(alpha: baseAlpha),
+          colors[1].withValues(alpha: baseAlpha),
         ],
       ).createShader(rect);
     canvas.drawArc(rect, start, sweep, false, base);
@@ -413,6 +502,8 @@ class _RingPainter extends CustomPainter {
     // 高潮：沿弧传递的彗星高亮（运行中才显著）。
     final waveAlpha = running ? 1.0 : 0.35;
     final angle = start + phase * sweep;
+    // 暗色把高光核心向白色插值：用亮度差而不是同色相的透明度差来突出彗星。
+    final comet = dark ? Color.lerp(colors[0], Colors.white, 0.35)! : colors[0];
     final wave = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
@@ -422,26 +513,41 @@ class _RingPainter extends CustomPainter {
         colors: [
           colors[1].withValues(alpha: 0),
           colors[1].withValues(alpha: 0.05 * waveAlpha),
-          colors[0].withValues(alpha: 0.95 * waveAlpha),
-          colors[1].withValues(alpha: 0.35 * waveAlpha),
-          colors[0].withValues(alpha: 0),
+          comet.withValues(alpha: 0.95 * waveAlpha),
+          comet.withValues(alpha: 0.45 * waveAlpha),
+          colors[1].withValues(alpha: 0),
         ],
-        stops: const [0.0, 0.34, 0.47, 0.55, 0.72],
+        stops: const [0.0, 0.34, 0.47, 0.57, 0.74],
       ).createShader(rect);
     canvas.drawArc(rect, start, sweep, false, wave);
 
     if (running) {
-      final glow = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke * 1.9
-        ..strokeCap = StrokeCap.round
-        ..color = colors[1].withValues(alpha: 0.16)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
-      canvas.drawArc(rect, start, sweep, false, glow);
+      if (dark) {
+        // 暗色：柔光跟着彗星走，避免整圈泛白把高光稀释掉。
+        final span = sweep * 0.30;
+        final glow = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke * 2.2
+          ..strokeCap = StrokeCap.round
+          ..color = comet.withValues(alpha: 0.28)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+        canvas.drawArc(rect, angle - span / 2, span, false, glow);
+      } else {
+        final glow = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke * 1.9
+          ..strokeCap = StrokeCap.round
+          ..color = colors[1].withValues(alpha: 0.16)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
+        canvas.drawArc(rect, start, sweep, false, glow);
+      }
     }
   }
 
   @override
   bool shouldRepaint(_RingPainter old) =>
-      old.phase != phase || old.running != running || old.colors != colors;
+      old.phase != phase ||
+      old.running != running ||
+      old.colors != colors ||
+      old.dark != dark;
 }

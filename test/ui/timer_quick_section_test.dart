@@ -62,9 +62,9 @@ void main() {
           childrenByParent: {
             null: [study],
           },
-          ancestorChain: {
-            'c1': ['学习'],
-          },
+          // 生产环境根分类的 ancestorChains 为空；路径由 categoryById 补自身。
+          categoryById: {'c1': study},
+          ancestorChain: const {},
           descendantsOf: {
             'c1': {'c1'},
           },
@@ -80,7 +80,8 @@ void main() {
           onFilter: (_) {},
           onActivityTap: (_) {},
           onActivityDoubleTap: (_) {},
-          onActivityLongPress: (_) {},
+          onActivityEdit: (_) {},
+          onCategoryEdit: () {},
           onTemporary: () {},
           onNewActivity: () {},
         );
@@ -122,7 +123,7 @@ void main() {
       for (final name in ['阅读', '写作', '背单词'])
         tester.getTopLeft(find.text(name)).dx,
     ];
-    expect(compact.toSet().length, 1);
+    expect(compact.toSet().length, 2, reason: '紧凑宽度也保持双列');
   });
 
   testWidgets('搜索按名称过滤并显示空态', (tester) async {
@@ -136,6 +137,20 @@ void main() {
     await tester.enterText(find.byType(TextField), '不存在');
     await tester.pumpAndSettle();
     expect(find.text('没有匹配的活动'), findsOneWidget);
+  });
+
+  testWidgets('根分类路径补上分类自身，且不再渲染独立分组头', (tester) async {
+    await pumpAt(tester, 480, section());
+    expect(find.text('未分类'), findsNothing);
+    // 分类名只出现在筛选 chip 与三张活动卡片内，不再有额外分组头。
+    expect(find.text('学习'), findsNWidgets(4));
+    final meta = find.byKey(const ValueKey('timer-activity-meta-a1'));
+    expect(meta, findsOneWidget);
+    expect(
+      find.descendant(of: meta, matching: find.text('学习')),
+      findsOneWidget,
+      reason: '根分类的路径应显示分类名，而不是“未分类”',
+    );
   });
 
   testWidgets('运行中行显示今日时长；待确认行显示再击提示', (tester) async {
