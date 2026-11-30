@@ -312,9 +312,11 @@ void main() {
       );
       // 停止按钮可点；切换按钮接线到与计时页共用的活动选择器。
       // 紧凑档为图标钮：文字钮（en "Switch activity"）会把活动名压到不可读。
+      // 条内共 3 个 IconButton：撤销、重做（UI 重建 PR-D 内联）+ 切换活动；
+      // 按图标定位避免依赖顺序。
       final switchFinder = find.descendant(
         of: find.byType(GlobalTimerBar),
-        matching: find.byType(IconButton),
+        matching: find.widgetWithIcon(IconButton, Icons.cached_rounded),
       );
       expect(switchFinder, findsOneWidget, reason: '紧凑档切换钮 = 图标形态');
       expect(

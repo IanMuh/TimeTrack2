@@ -375,8 +375,32 @@ slicesForRange/computeDayMetrics）+ 自然语言→指令解析。
   - 测试：新增 `test/ui/stats_page_test.dart` 11 例（1280 常驻 / 800 弹层 / 480 紧凑
     三档、总计口径、图表并排与堆叠、下钻加入与取消、活动行不可下钻、占比条弹性、
     行高不变量）。验收：analyze 0 / 全量 **848** 测试绿。
-- 后续：PR-D 撤销/重做改版（44px 操作卡 / 窄屏 AppBar 入口 / Ctrl+Z 快捷键）。
+- **PR-D 撤销/重做（feat/ui-undo-redo）**：按用户指示并入**底部全局计时条**
+  （原方案是侧栏 44px 操作卡 + 窄屏 AppBar，已改）——
+  - `GlobalTimerBar` 改双区：左「计时信息」/ 右「撤销·重做」（竖直分隔线隔开），
+    条高 56 → 60 容纳 44px 操作目标。**始终显示**（未计时也显示：补记/删除/
+    改分类多发生在未计时态）；一并解决「窄屏此前完全没有撤销入口」。
+  - 保持「无业务状态」契约：新增 6 个参数（canUndo/canRedo/undoTooltip/
+    redoTooltip/onUndo/onRedo），数据与回调仍由壳层注入。
+  - 禁用态用外层 `Tooltip`（`IconButton.tooltip` 在禁用态不触发）降透明度 +
+    保留原因说明；tooltip 用 `undoWithLabel` 显示操作对象。
+  - **快捷键**：`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`，`Shortcuts` + `Actions`
+    挂壳层。**输入框让位**的判定有坑：`TextField` 内部 `EditableText` 用自建
+    `FocusNode`（≠ `TextField.focusNode`），且模态路由把 `primaryFocus` 设为
+    自己的 `FocusScope`（文本焦点在其子树）——故从 primaryFocus 向下递归、
+    以 `Focus.maybeOf(el)?.hasFocus` 判真实聚焦态；无差别下扫会把未聚焦的
+    搜索框误判为正在输入。
+  - 侧栏 `_UndoRedoGroup`/`_UndoRedoButton` 删除，底部只留同步状态小字。
+  - **无障碍修复**：390 宽 + textScaler 1.3 下计时条溢出 9.2px（撤销/重做加入
+    后挤爆）；计时文字改 `FittedBox(scaleDown)` 等比收缩（不截断，契约 §3.3），
+    紧凑档省略分隔线、按钮收到 34px。
+  - 测试：新增 `test/ui/undo_redo_bar_test.dart` 7 例（宽/窄屏入口存在、未计时
+    仍显示、初始禁用、撤销后重做启用、Ctrl+Z 撤销、Ctrl+Shift+Z 重做、
+    输入框聚焦时 Ctrl+Z 不吃全局栈）。验收：analyze 0 / 全量 **855** 测试绿。
 
+## UI 重建完成
+
+PR-A/B/B'/C/D 全部合并（设置路由化主从在 PR #26，撤销/重做在 PR-D）。
 ## 关键约定（实现勿破坏）
 
 - 三通道（云/LAN/文件）统一行级 LWW：`updated_at` 比较，删除=软删行推进 updated_at 传播（无独立删除列表）
