@@ -146,6 +146,12 @@ abstract class AppLocalizations {
   /// **'设置'**
   String get navSettings;
 
+  /// No description provided for @resizeSidebar.
+  ///
+  /// In zh, this message translates to:
+  /// **'拖动调整侧栏宽度'**
+  String get resizeSidebar;
+
   /// No description provided for @pagePlaceholder.
   ///
   /// In zh, this message translates to:
@@ -2035,6 +2041,60 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'此分类暂无活动'**
   String get timerCategoryEmpty;
+
+  /// No description provided for @timerNoCategories.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无分类'**
+  String get timerNoCategories;
+
+  /// No description provided for @categoryManagerHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'拖动事项到分类，点击分类直接编辑'**
+  String get categoryManagerHint;
+
+  /// No description provided for @categoryManagerMobileHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'长按卡片拖动归类，上下滑动浏览'**
+  String get categoryManagerMobileHint;
+
+  /// No description provided for @categoryManagerExpand.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开'**
+  String get categoryManagerExpand;
+
+  /// No description provided for @categoryManagerCollapse.
+  ///
+  /// In zh, this message translates to:
+  /// **'折叠'**
+  String get categoryManagerCollapse;
+
+  /// No description provided for @categoryManagerRemoveActivity.
+  ///
+  /// In zh, this message translates to:
+  /// **'移出分类'**
+  String get categoryManagerRemoveActivity;
+
+  /// No description provided for @categoryManagerCategories.
+  ///
+  /// In zh, this message translates to:
+  /// **'分类'**
+  String get categoryManagerCategories;
+
+  /// No description provided for @categoryManagerActivities.
+  ///
+  /// In zh, this message translates to:
+  /// **'事项'**
+  String get categoryManagerActivities;
+
+  /// No description provided for @categoryManagerNoActivities.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无事项'**
+  String get categoryManagerNoActivities;
 
   /// No description provided for @todayTotalDuration.
   ///
