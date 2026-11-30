@@ -3,16 +3,18 @@ import 'package:flutter/material.dart';
 import '../components/activity_color_dot.dart';
 import '../components/controls.dart' show AppChip;
 import '../components/tnum_text.dart';
+import '../constants/layout.dart';
 import '../l10n/app_localizations.dart';
 import '../viewmodels/activity.dart';
 import '../viewmodels/activity_category.dart';
 
-/// 快捷活动区（紧凑分组列表）：搜索 + 分类筛选 + 按根分类分组的 56px 行。
+/// 快捷活动区（紧凑双列列表）：搜索 + 分类筛选 + 56px 活动行。
 ///
 /// 设计取舍见 `docs/UI重建方案.md` §3：
+/// - 分类只写在活动卡片内，不再渲染独立分组头，避免与卡片内容重复；
 /// - 一行承载 活动名（15）/ 分类路径（12）/ 今日时长（13 等宽）；
 /// - 运行中：左侧 3px rose 指示条 + 淡色底；待确认：主色描边 + 行尾进度环；
-/// - 列数按可用宽：< 640 单列、640–1199 双列、≥ 1200 三列（每列 ≥ 320）。
+/// - 列数按可用宽：≥ 1200 三列，其余宽度固定双列（移动端同样双列）。
 class TimerQuickSection extends StatefulWidget {
   const TimerQuickSection({
     super.key,
@@ -20,6 +22,7 @@ class TimerQuickSection extends StatefulWidget {
     required this.categoryFilterId,
     required this.rootCategories,
     required this.childrenByParent,
+    required this.categoryById,
     required this.ancestorChain,
     required this.descendantsOf,
     required this.activities,
@@ -30,7 +33,8 @@ class TimerQuickSection extends StatefulWidget {
     required this.onFilter,
     required this.onActivityTap,
     required this.onActivityDoubleTap,
-    required this.onActivityLongPress,
+    required this.onActivityEdit,
+    required this.onCategoryEdit,
     required this.onTemporary,
     required this.onNewActivity,
   });
@@ -39,6 +43,9 @@ class TimerQuickSection extends StatefulWidget {
   final String? categoryFilterId;
   final List<ActivityCategory> rootCategories;
   final Map<String?, List<ActivityCategory>> childrenByParent;
+
+  /// 分类全量索引；用于把链接补成「祖先链 / 分类自身」的完整路径。
+  final Map<String, ActivityCategory> categoryById;
   final Map<String, List<String>> ancestorChain;
   final Map<String, Set<String>> descendantsOf;
   final List<Activity> activities;
@@ -49,7 +56,12 @@ class TimerQuickSection extends StatefulWidget {
   final ValueChanged<String?> onFilter;
   final ValueChanged<Activity> onActivityTap;
   final ValueChanged<Activity> onActivityDoubleTap;
-  final ValueChanged<Activity> onActivityLongPress;
+
+  /// 长按活动卡片或点卡片编辑按钮：直接进入该活动的编辑表单。
+  final ValueChanged<Activity> onActivityEdit;
+
+  /// 快捷区“编辑分类”入口：打开分类管理弹窗。
+  final VoidCallback onCategoryEdit;
   final VoidCallback onTemporary;
   final VoidCallback onNewActivity;
 
@@ -80,8 +92,10 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
   String _pathOf(String activityId) {
     final set = widget.categoryIdsByActivity[activityId] ?? const {};
     for (final c in set) {
-      final chain = widget.ancestorChain[c];
-      if (chain != null && chain.isNotEmpty) return chain.join(' / ');
+      final category = widget.categoryById[c];
+      if (category == null) continue;
+      final chain = widget.ancestorChain[c] ?? const <String>[];
+      return [...chain, category.name].join(' / ');
     }
     return '';
   }
@@ -116,8 +130,9 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
       final categories = widget.categoryIdsByActivity[a.id] ?? const <String>{};
       String? root;
       for (final c in categories) {
-        final chain = widget.ancestorChain[c];
-        if (chain != null && chain.isNotEmpty) {
+        // 根分类的 ancestorChains 为空，不能再用链长度判断“是否已分类”；
+        // 以分类索引为准，否则根分类下的活动会全部落进“未分类”组。
+        if (widget.categoryById.containsKey(c)) {
           root = _rootOf(c, parentOf);
           break;
         }
@@ -198,21 +213,15 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 1200
-                  ? 3
-                  : (constraints.maxWidth >= 640 ? 2 : 1);
-              if (columns == 1) {
-                return Column(
-                  children: [for (final g in groups) _groupBlock(g)],
-                );
-              }
-              // 按“行”跨列填充：同一分类的条目连续分发到各列，列首重绘分类头。
+              final columns = constraints.maxWidth >= 1200 ? 3 : 2;
+              // 按“行”跨列填充：分类只作为卡片内的路径，列首不再重绘分类头。
               // 只按“整组”分桶会让单分类（如未分类）只占一列、宽屏右侧全空。
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   for (var i = 0; i < columns; i++) ...[
-                    if (i > 0) const SizedBox(width: 16),
+                    if (i > 0)
+                      SizedBox(width: constraints.maxWidth < 640 ? 12 : 16),
                     Expanded(
                       child: Column(children: _columnItems(groups, i, columns)),
                     ),
@@ -226,6 +235,7 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
   }
 
   Widget _header(ColorScheme scheme) {
+    final showHint = MediaQuery.sizeOf(context).width >= AppBreakpoints.compact;
     return Row(
       children: [
         Text(
@@ -242,16 +252,26 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
           style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
         ),
         const Spacer(),
-        Flexible(
-          child: Text(
-            widget.l10n.timerInteractionHint,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+        if (showHint)
+          Flexible(
+            child: Text(
+              widget.l10n.timerInteractionHint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+              ),
             ),
           ),
+        IconButton(
+          tooltip: widget.l10n.editCategory,
+          iconSize: 22,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          padding: EdgeInsets.zero,
+          onPressed: widget.onCategoryEdit,
+          icon: const Icon(Icons.category_outlined),
         ),
       ],
     );
@@ -314,65 +334,19 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
     );
   }
 
-  /// 把分组展开成「分类头 + 活动行」序列，按条目数均分到各列。
+  /// 把可见活动按条目数均分到各列；分类路径由卡片自身呈现，不再插入分组头。
   List<Widget> _columnItems(List<_Group> groups, int index, int columns) {
-    final refs = <(_Group, Activity)>[];
+    final refs = <Activity>[];
     for (final g in groups) {
-      for (final a in g.items) {
-        refs.add((g, a));
-      }
+      refs.addAll(g.items);
     }
     final base = refs.length ~/ columns;
     final extra = refs.length % columns;
     final start = index * base + (index < extra ? index : extra);
     final count = base + (index < extra ? 1 : 0);
-    final slice = refs.sublist(start, start + count);
-    final children = <Widget>[];
-    _Group? current;
-    for (final (group, activity) in slice) {
-      if (!identical(current, group)) {
-        children.add(_groupHeader(group));
-        current = group;
-      }
-      children.add(_row(activity));
-    }
-    return children;
-  }
-
-  Widget _groupBlock(_Group group) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [_groupHeader(group), for (final a in group.items) _row(a)],
-      ),
-    );
-  }
-
-  Widget _groupHeader(_Group group) {
-    return SizedBox(
-      height: 28,
-      child: Row(
-        children: [
-          if (group.color != null) ...[
-            ActivityColorDot(Color(group.color!), size: 8, ringWidth: 0),
-            const SizedBox(width: 6),
-          ],
-          Text(
-            group.label,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            '${group.items.length}',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
+    return [
+      for (final activity in refs.sublist(start, start + count)) _row(activity),
+    ];
   }
 
   Widget _row(Activity a) {
@@ -385,7 +359,7 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
       l10n: widget.l10n,
       onTap: () => widget.onActivityTap(a),
       onDoubleTap: () => widget.onActivityDoubleTap(a),
-      onLongPress: () => widget.onActivityLongPress(a),
+      onEdit: () => widget.onActivityEdit(a),
     );
   }
 }
@@ -398,7 +372,8 @@ class _Group {
   final int? color;
 }
 
-/// 单行活动：56px，两行文本 + 行尾今日时长；运行/待确认各有视觉态。
+/// 活动行：桌面 56px 单行；移动端 64px，名称/路径+时长拆两行；运行/待确认
+/// 各有视觉态。
 class _ActivityRow extends StatefulWidget {
   const _ActivityRow({
     required this.activity,
@@ -409,7 +384,7 @@ class _ActivityRow extends StatefulWidget {
     required this.l10n,
     required this.onTap,
     required this.onDoubleTap,
-    required this.onLongPress,
+    required this.onEdit,
   });
 
   final Activity activity;
@@ -420,7 +395,7 @@ class _ActivityRow extends StatefulWidget {
   final AppLocalizations l10n;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
-  final VoidCallback onLongPress;
+  final VoidCallback onEdit;
 
   @override
   State<_ActivityRow> createState() => _ActivityRowState();
@@ -433,6 +408,9 @@ class _ActivityRowState extends State<_ActivityRow> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 移动端单行信息过密：名称独占第一行，第二行放分类路径/待确认提示与
+    // 今日时长；桌面端仍保持单行、时长右对齐的紧凑扫描节奏。
+    final compact = MediaQuery.sizeOf(context).width < AppBreakpoints.compact;
     final accent = widget.running
         ? _rose
         : (widget.pending ? scheme.primary : null);
@@ -447,26 +425,28 @@ class _ActivityRowState extends State<_ActivityRow> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        onLongPress: widget.onLongPress,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          height: 56,
-          margin: const EdgeInsets.only(bottom: 4),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.6),
-            ),
+      child: AnimatedContainer(
+        key: ValueKey('timer-activity-row-${widget.activity.id}'),
+        duration: const Duration(milliseconds: 120),
+        height: compact ? 64 : 56,
+        margin: const EdgeInsets.only(bottom: 4),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.6),
           ),
-          child: Row(
-            children: [
-              if (accent != null) Container(width: 3, color: accent),
-              Expanded(
+        ),
+        child: Row(
+          children: [
+            if (accent != null) Container(width: 3, color: accent),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTap,
+                onDoubleTap: widget.onDoubleTap,
+                onLongPress: widget.onEdit,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
@@ -494,7 +474,10 @@ class _ActivityRowState extends State<_ActivityRow> {
                                     : scheme.onSurface,
                               ),
                             ),
-                            if (widget.pending) ...[
+                            if (compact) ...[
+                              const SizedBox(height: 3),
+                              _compactMeta(scheme),
+                            ] else if (widget.pending) ...[
                               const SizedBox(height: 2),
                               Text(
                                 widget.l10n.timerTapToConfirm,
@@ -521,43 +504,108 @@ class _ActivityRowState extends State<_ActivityRow> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      if (widget.pending)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.touch_app_rounded,
-                            size: 14,
-                            color: scheme.primary,
+                      if (!compact) ...[
+                        const SizedBox(width: 12),
+                        if (widget.pending)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Icon(
+                              Icons.touch_app_rounded,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        if (widget.running)
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: const BoxDecoration(
+                              color: _rose,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        TnumText(
+                          _hm(widget.today),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                            color: widget.running ? _rose : scheme.onSurface,
                           ),
                         ),
-                      if (widget.running)
-                        Container(
-                          width: 6,
-                          height: 6,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: const BoxDecoration(
-                            color: _rose,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      TnumText(
-                        _hm(widget.today),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.2,
-                          color: widget.running ? _rose : scheme.onSurface,
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                iconSize: 16,
+                tooltip: widget.l10n.editActivity,
+                onPressed: widget.onEdit,
+                icon: const Icon(Icons.edit_outlined),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
         ),
       ),
+    );
+  }
+
+  /// 移动端第二行：分类路径（无分类显示“未分类”）/ 待确认提示 + 今日时长。
+  Widget _compactMeta(ColorScheme scheme) {
+    return Row(
+      key: ValueKey('timer-activity-meta-${widget.activity.id}'),
+      children: [
+        if (widget.pending) ...[
+          Icon(Icons.touch_app_rounded, size: 13, color: scheme.primary),
+          const SizedBox(width: 4),
+        ],
+        Expanded(
+          child: Text(
+            widget.pending
+                ? widget.l10n.timerTapToConfirm
+                : (widget.path.isEmpty
+                      ? widget.l10n.uncategorized
+                      : widget.path),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: widget.pending ? 11 : 12,
+              fontWeight: widget.pending ? FontWeight.w500 : FontWeight.w400,
+              color: widget.pending ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (widget.running) ...[
+          Container(
+            width: 6,
+            height: 6,
+            margin: const EdgeInsets.only(right: 6),
+            decoration: const BoxDecoration(
+              color: _rose,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ],
+        TnumText(
+          _hm(widget.today),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            color: widget.running ? _rose : scheme.onSurface,
+          ),
+        ),
+      ],
     );
   }
 

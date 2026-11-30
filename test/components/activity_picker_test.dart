@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/components/activity_picker/activity_picker.dart';
+import 'package:timetrack2/components/activity_picker/activity_picker_widgets.dart';
 import 'package:timetrack2/viewmodels/activity.dart';
 import 'package:timetrack2/viewmodels/activity_category.dart';
 import 'package:timetrack2/components/app_theme.dart';
@@ -41,12 +42,41 @@ void main() {
 
   ActivityPickerModel model() {
     // 分类层级：工作(0) → 项目A(1) → 前端(2) → 组件库(3)；生活(4)。
-    final rootA =
-        ActivityCategory(id: 'c0', name: '工作', color: 0xff6366f1, updatedAt: DateTime(2026), parentId: null);
-    final projA = ActivityCategory(id: 'c1', name: '项目A', color: 0xff8b5cf6, updatedAt: DateTime(2026), parentId: 'c0');
-    final front = ActivityCategory(id: 'c2', name: '前端', color: 0xff0ea5e9, updatedAt: DateTime(2026), parentId: 'c1');
-    final libs = ActivityCategory(id: 'c3', name: '组件库', color: 0xff14b8a6, updatedAt: DateTime(2026), parentId: 'c2');
-    final life = ActivityCategory(id: 'c4', name: '生活', color: 0xfff59e0b, updatedAt: DateTime(2026), parentId: null);
+    final rootA = ActivityCategory(
+      id: 'c0',
+      name: '工作',
+      color: 0xff6366f1,
+      updatedAt: DateTime(2026),
+      parentId: null,
+    );
+    final projA = ActivityCategory(
+      id: 'c1',
+      name: '项目A',
+      color: 0xff8b5cf6,
+      updatedAt: DateTime(2026),
+      parentId: 'c0',
+    );
+    final front = ActivityCategory(
+      id: 'c2',
+      name: '前端',
+      color: 0xff0ea5e9,
+      updatedAt: DateTime(2026),
+      parentId: 'c1',
+    );
+    final libs = ActivityCategory(
+      id: 'c3',
+      name: '组件库',
+      color: 0xff14b8a6,
+      updatedAt: DateTime(2026),
+      parentId: 'c2',
+    );
+    final life = ActivityCategory(
+      id: 'c4',
+      name: '生活',
+      color: 0xfff59e0b,
+      updatedAt: DateTime(2026),
+      parentId: null,
+    );
     final categories = [rootA, projA, front, libs, life];
     final activities = [
       _a('a1', '写代码', color: 0xff10b981),
@@ -103,16 +133,20 @@ void main() {
         return true;
       },
     );
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => FilledButton(
-        onPressed: () => showActivityCategoryPickerDialog(
-          context,
-          model: model(),
-          events: events,
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerDialog(
+              context,
+              model: model(),
+              events: events,
+            ),
+            child: const Text('open'),
+          ),
         ),
-        child: const Text('open'),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsOneWidget, reason: '弹窗应打开');
@@ -129,16 +163,20 @@ void main() {
   testWidgets('弹窗渲染活动集；选中回调 + 关窗', (tester) async {
     Activity? picked;
     final events = ActivityPickerEvents(onSelectActivity: (a) => picked = a);
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => FilledButton(
-        onPressed: () => showActivityCategoryPickerDialog(
-          context,
-          model: model(),
-          events: events,
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerDialog(
+              context,
+              model: model(),
+              events: events,
+            ),
+            child: const Text('open'),
+          ),
         ),
-        child: const Text('open'),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('写代码'), findsOneWidget);
@@ -149,16 +187,20 @@ void main() {
   });
 
   testWidgets('分类树选中过滤活动集；深 4 层节点显示祖先链路径', (tester) async {
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => FilledButton(
-        onPressed: () => showActivityCategoryPickerDialog(
-          context,
-          model: model(),
-          events: ActivityPickerEvents(onSelectActivity: (_) {}),
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerDialog(
+              context,
+              model: model(),
+              events: ActivityPickerEvents(onSelectActivity: (_) {}),
+            ),
+            child: const Text('open'),
+          ),
         ),
-        child: const Text('open'),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
@@ -184,16 +226,20 @@ void main() {
   });
 
   testWidgets('跨分类搜索实时过滤活动', (tester) async {
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => FilledButton(
-        onPressed: () => showActivityCategoryPickerDialog(
-          context,
-          model: model(),
-          events: ActivityPickerEvents(onSelectActivity: (_) {}),
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerDialog(
+              context,
+              model: model(),
+              events: ActivityPickerEvents(onSelectActivity: (_) {}),
+            ),
+            child: const Text('open'),
+          ),
         ),
-        child: const Text('open'),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '猫');
@@ -213,16 +259,20 @@ void main() {
         return true;
       },
     );
-    await tester.pumpWidget(host(Builder(
-      builder: (context) => FilledButton(
-        onPressed: () => showActivityCategoryPickerDialog(
-          context,
-          model: model(),
-          events: events,
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerDialog(
+              context,
+              model: model(),
+              events: events,
+            ),
+            child: const Text('open'),
+          ),
         ),
-        child: const Text('open'),
       ),
-    )));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     // 长按"工作"节点 → 删除菜单。
@@ -235,26 +285,34 @@ void main() {
     expect(deleted?.id, 'c0');
   });
 
-  testWidgets('移动抽屉形态：搜索 + 选中', (tester) async {
+  testWidgets('移动抽屉形态：高度受限、带分类标识、可搜索选中', (tester) async {
     Activity? picked;
     final events = ActivityPickerEvents(onSelectActivity: (a) => picked = a);
-    await tester.pumpWidget(host(
-      Builder(
-        builder: (context) => FilledButton(
-          onPressed: () => showActivityCategoryPickerSheet(
-            context,
-            model: model(),
-            events: events,
+    await tester.pumpWidget(
+      host(
+        Builder(
+          builder: (context) => FilledButton(
+            onPressed: () => showActivityCategoryPickerSheet(
+              context,
+              model: model(),
+              events: events,
+            ),
+            child: const Text('open'),
           ),
-          child: const Text('open'),
         ),
+        width: 390,
+        height: 844,
       ),
-      width: 390,
-      height: 844,
-    ));
+    );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(ActivityPickerHost)).height,
+      lessThanOrEqualTo(560.1),
+      reason: '移动抽屉高度受限，不能遮住整页',
+    );
     expect(find.text('写代码'), findsOneWidget);
+    expect(find.text('工作 / 项目A'), findsOneWidget, reason: '活动行应显示主分类路径');
     await tester.tap(find.text('休息'));
     await tester.pumpAndSettle();
     expect(picked?.id, 'a3');

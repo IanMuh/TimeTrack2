@@ -12,8 +12,8 @@ import '../l10n/app_localizations.dart';
 /// - **紧凑档（[compact]）**：活动名不省略（FittedBox 等比收缩而非截断）、
 ///   计时不省略，按钮收窄（契约 §3.3）。
 ///
-/// 切换活动选择器在批次 2 提供（当前"切换活动"禁用 + tooltip 说明原因），
-/// 避免半成品选择器；停止已接线到指令通道（宿主回调）。
+/// 切换活动选择器与计时页共用（`showTimerActivityPicker`），未提供
+/// [onSwitch] 时禁用并说明；停止/切换均经宿主回调落指令通道。
 class GlobalTimerBar extends StatelessWidget {
   const GlobalTimerBar({
     super.key,
@@ -45,7 +45,7 @@ class GlobalTimerBar extends StatelessWidget {
   /// 停止当前会话（宿主经指令通道分发）。
   final VoidCallback? onStop;
 
-  /// 切换活动（批次 2 选择器接入前禁用）。
+  /// 切换活动（宿主装配计时页同款选择器；null = 禁用）。
   final VoidCallback? onSwitch;
 
   /// 回到计时页（契约 §3.3 入口）。
@@ -167,28 +167,32 @@ class GlobalTimerBar extends StatelessWidget {
       ),
     );
 
-    // 切换活动：批次 2 接入选择器；当前禁用 + tooltip 说明原因（不呈现
-    // 半成品选择器）。Tooltip 包禁用按钮仍可触发（自身持有手势）。
+    // 切换活动：与计时页焦点卡共用选择器；未接线时禁用并给出原因。
     // 紧凑档用图标按钮：文字按钮（en "Switch activity" ≈105px）会把活动
     // 名 FittedBox 压到不可读（契约 §3.3"活动名与计时不得省略"）。
     final switchButton = Tooltip(
-      message: l10n.timerBarSwitchUnavailable,
+      message: onSwitch == null
+          ? l10n.timerBarSwitchUnavailable
+          : l10n.timerBarSwitchHint,
       child: compact
           ? IconButton(
-              onPressed: null,
+              onPressed: onSwitch,
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.cached_rounded, size: 18),
             )
           : FilledButton(
-              onPressed: null,
+              onPressed: onSwitch,
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.compact,
                 minimumSize: const Size(0, 34),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                textStyle:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               child: Text(l10n.timerBarSwitch),
             ),

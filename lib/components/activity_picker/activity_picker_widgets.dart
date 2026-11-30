@@ -118,7 +118,12 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
     );
     if (action == null || !mounted) return;
     if (action == 'edit') {
-      final ok = await showEditCategoryForm(context, node, model, widget.events);
+      final ok = await showEditCategoryForm(
+        context,
+        node,
+        model,
+        widget.events,
+      );
       if (ok == true && mounted) {
         showAppSnackBar(context, message: l10n.categoryUpdated);
       }
@@ -170,7 +175,8 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
   }
 
   Future<void> _showNewActivity() async {
-    final initialMain = _selectedCategoryId != null &&
+    final initialMain =
+        _selectedCategoryId != null &&
             _selectedCategoryId != allNode &&
             _selectedCategoryId != unassignedNode
         ? _selectedCategoryId
@@ -187,7 +193,8 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
   }
 
   Future<void> _showNewCategory() async {
-    final initialParent = _selectedCategoryId != null &&
+    final initialParent =
+        _selectedCategoryId != null &&
             _selectedCategoryId != allNode &&
             _selectedCategoryId != unassignedNode
         ? _selectedCategoryId
@@ -233,8 +240,7 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
           ),
         ),
         Expanded(
-          child:
-              widget.asSheet ? _buildSheetBody() : _buildDialogBody(theme),
+          child: widget.asSheet ? _buildSheetBody() : _buildDialogBody(theme),
         ),
         SafeArea(
           top: false,
@@ -247,8 +253,10 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
                     onPressed: widget.events.onCreateCategory == null
                         ? null
                         : _showNewCategory,
-                    icon:
-                        const Icon(Icons.create_new_folder_outlined, size: 16),
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 16,
+                    ),
                     label: Text(l10n.newCategory),
                   ),
                 ),
@@ -276,16 +284,15 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
       children: [
         Container(
           width: 232,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainer,
-          ),
+          decoration: BoxDecoration(color: theme.colorScheme.surfaceContainer),
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               FakeNodeTile(
                 label: l10n.timerAll,
                 selected:
-                    _selectedCategoryId == null || _selectedCategoryId == allNode,
+                    _selectedCategoryId == null ||
+                    _selectedCategoryId == allNode,
                 onTap: () => setState(() => _selectedCategoryId = allNode),
               ),
               FakeNodeTile(
@@ -313,18 +320,22 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
 
   void _visitNodes(int depth, String? parentId, List<Widget> out) {
     for (final c in model.childrenByParent[parentId] ?? const []) {
-      out.add(CategoryNodeTile(
-        node: c,
-        depth: depth,
-        expanded: _expanded.contains(c.id),
-        selected: _selectedCategoryId == c.id,
-        ancestorPath: model.ancestorChain[c.id]?.join(' / '),
-        onTap: () => setState(() => _selectedCategoryId = c.id),
-        onToggle: () => setState(() {
-          _expanded.contains(c.id) ? _expanded.remove(c.id) : _expanded.add(c.id);
-        }),
-        onMenu: _showCategoryMenu,
-      ));
+      out.add(
+        CategoryNodeTile(
+          node: c,
+          depth: depth,
+          expanded: _expanded.contains(c.id),
+          selected: _selectedCategoryId == c.id,
+          ancestorPath: model.ancestorChain[c.id]?.join(' / '),
+          onTap: () => setState(() => _selectedCategoryId = c.id),
+          onToggle: () => setState(() {
+            _expanded.contains(c.id)
+                ? _expanded.remove(c.id)
+                : _expanded.add(c.id);
+          }),
+          onMenu: _showCategoryMenu,
+        ),
+      );
       if (_expanded.contains(c.id)) _visitNodes(depth + 1, c.id, out);
     }
   }
@@ -345,7 +356,11 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
                   child: AppChip(
                     label: l10n.back,
                     onTap: () => setState(
-                        () => _breadcrumb = _breadcrumb.sublist(0, _breadcrumb.length - 1)),
+                      () => _breadcrumb = _breadcrumb.sublist(
+                        0,
+                        _breadcrumb.length - 1,
+                      ),
+                    ),
                   ),
                 ),
               for (final chip in _sheetChips())
@@ -404,8 +419,9 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed:
-                    widget.events.onCreateActivity == null ? null : _showNewActivity,
+                onPressed: widget.events.onCreateActivity == null
+                    ? null
+                    : _showNewActivity,
                 icon: const Icon(Icons.add, size: 16),
                 label: Text(l10n.newActivity),
               ),
@@ -420,15 +436,39 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final activity = activities[index];
+        final category = _primaryCategoryOf(activity);
         return ActivityRow(
           activity: activity,
           current: widget.currentActivityId == activity.id,
+          categoryLabel: _categoryPathOf(activity, category),
+          categoryColor: category == null
+              ? const Color(0xffa1a1aa)
+              : Color(category.color),
           onTap: () => _select(activity),
           onEdit: widget.events.onEditActivity == null
               ? null
-              : () => showEditActivityForm(context, activity, model, widget.events),
+              : () => showEditActivityForm(
+                  context,
+                  activity,
+                  model,
+                  widget.events,
+                ),
         );
       },
     );
+  }
+
+  ActivityCategory? _primaryCategoryOf(Activity activity) {
+    final id = model.primaryCategoryIdByActivity[activity.id];
+    if (id == null) return null;
+    return model.categories.where((c) => c.id == id).firstOrNull;
+  }
+
+  String _categoryPathOf(Activity activity, ActivityCategory? category) {
+    final id = model.primaryCategoryIdByActivity[activity.id];
+    if (id == null) return l10n.uncategorized;
+    final chain = model.ancestorChain[id];
+    if (chain != null && chain.isNotEmpty) return chain.join(' / ');
+    return category?.name ?? l10n.uncategorized;
   }
 }

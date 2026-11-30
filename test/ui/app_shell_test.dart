@@ -1,7 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/api/supabase/sync_backend.dart';
 import 'package:timetrack2/app.dart';
+import 'package:timetrack2/components/activity_picker/activity_picker_widgets.dart';
 
 import '../support/provider_harness.dart';
 import 'package:timetrack2/components/global_timer_bar.dart';
@@ -50,36 +51,40 @@ class _FakeBackend implements SyncBackend {
       AppSuccess('user-1');
 
   @override
-  Future<AppResult<SyncReport>> syncNow() async => const AppSuccess(SyncReport(
-        target: SyncTarget.supabase,
-        wasFullSync: false,
-        pulledRows: 0,
-        pushedRows: 0,
-      ));
+  Future<AppResult<SyncReport>> syncNow() async => const AppSuccess(
+    SyncReport(
+      target: SyncTarget.supabase,
+      wasFullSync: false,
+      pulledRows: 0,
+      pushedRows: 0,
+    ),
+  );
 
   @override
   Future<AppResult<void>> signOut() async => const AppSuccess(null);
 }
 
-Future<TestStore> _createStore() => pumpAppStore(createTestContainer(
+Future<TestStore> _createStore() => pumpAppStore(
+  createTestContainer(
     backend: _FakeBackend(),
     now: () => DateTime(2026, 8, 14, 8),
-  ));
+  ),
+);
 
 /// 当前展示页标题（页面内独立标题，避免与导航栏同名文案混淆）。
 Finder _pageTitle(Type pageType, String title) =>
     find.descendant(of: find.byType(pageType), matching: find.text(title));
 
 Finder _todayMarker() => find.descendant(
-      of: find.byType(TodayPage),
-      matching: find.textContaining(RegExp('总时长|今日暂无记录')),
-    );
+  of: find.byType(TodayPage),
+  matching: find.textContaining(RegExp('总时长|今日暂无记录')),
+);
 
 /// 计时页无固定标题字（焦点卡/快捷区），命中任一稳定标记。
 Finder _timerMarker() => find.descendant(
-      of: find.byType(TimerPage),
-      matching: find.textContaining(RegExp('未在记录|今日累计|暂无活动')),
-    );
+  of: find.byType(TimerPage),
+  matching: find.textContaining(RegExp('未在记录|今日累计|暂无活动')),
+);
 
 /// 壳内唯一的 IndexedStack（go_router StatefulShellRoute.indexedStack 的
 /// 分支容器）：currentIndex 即当前分支。
@@ -115,6 +120,39 @@ void main() {
         store.dispose();
       });
     }
+  });
+
+  testWidgets('宽屏侧导航分隔线可拖拽、受上下限约束且页面不溢出', (tester) async {
+    final store = await _createStore();
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      TimeTrack2App(container: store.container, locale: const Locale('zh')),
+    );
+    await tester.pumpAndSettle();
+
+    final nav = find.byKey(const ValueKey('shell-side-nav'));
+    final handle = find.byKey(const ValueKey('shell-splitter-handle'));
+    expect(tester.getSize(nav).width, 232);
+
+    // 20px 触摸滑差后实际调整 64px。
+    await tester.drag(handle, const Offset(84, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(nav).width, 296);
+
+    // 最小 200 / 最大 360（窗口 1600 时右侧仍 ≥600）。
+    await tester.drag(handle, const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(nav).width, 200);
+
+    await tester.drag(handle, const Offset(900, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(nav).width, 360);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TimerPage), findsOneWidget);
+    store.dispose();
   });
 
   group('应用壳：五页导航切换', () {
@@ -207,6 +245,45 @@ void main() {
   });
 
   group('应用壳：全局计时条数据流', () {
+    testWidgets('宽屏计时条 switch 打开同一选择器并切换活动', (tester) async {
+      final store = await _createStore();
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        TimeTrack2App(container: store.container, locale: const Locale('zh')),
+      );
+      await tester.pumpAndSettle();
+      await store.dispatcher.dispatch(
+        CommandInvocation(name: 'switch', args: const ['学习']),
+      );
+      await tester.pumpAndSettle();
+
+      final barSwitch = find.descendant(
+        of: find.byType(GlobalTimerBar),
+        matching: find.widgetWithText(FilledButton, '切换活动'),
+      );
+      expect(barSwitch, findsOneWidget, reason: '宽屏计时条为文字按钮');
+      await tester.tap(barSwitch);
+      await tester.pumpAndSettle();
+      expect(find.byType(ActivityPickerHost), findsOneWidget);
+
+      final commute = find.descendant(
+        of: find.byType(ActivityPickerHost),
+        matching: find.text('通勤'),
+      );
+      expect(commute, findsOneWidget);
+      await tester.tap(commute);
+      await tester.pumpAndSettle();
+      expect(store.timer.runningEntry?.activityNameSnapshot, '通勤');
+
+      await store.dispatcher.dispatch(CommandInvocation(name: 'stop'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      store.dispose();
+    });
+
     testWidgets('switch 后显示运行条目；点停止经指令通道回落未记录占位（紧凑档无溢出）', (tester) async {
       final store = await _createStore();
       tester.view.physicalSize = const Size(390, 844);
@@ -233,8 +310,7 @@ void main() {
         findsAtLeastNWidgets(2),
         reason: '计时数字等宽格式（计时条/焦点卡/卡片角标，tabular figures 由样式提供）',
       );
-      // 停止按钮可点；切换按钮禁用（批次 2 提供选择器）——按下不产生动作。
-      // 计时条上的切换按钮仍禁用（选择器批次 2 接入页面级；条内按钮批次 5 统一）。
+      // 停止按钮可点；切换按钮接线到与计时页共用的活动选择器。
       // 紧凑档为图标钮：文字钮（en "Switch activity"）会把活动名压到不可读。
       final switchFinder = find.descendant(
         of: find.byType(GlobalTimerBar),
@@ -243,15 +319,35 @@ void main() {
       expect(switchFinder, findsOneWidget, reason: '紧凑档切换钮 = 图标形态');
       expect(
         tester.widget<IconButton>(switchFinder).onPressed,
-        isNull,
-        reason: '计时条切换按钮仍禁用（tooltip 说明原因）',
+        isNotNull,
+        reason: '计时条切换按钮已接线（与中央切换共用选择器）',
+      );
+
+      // 点切换 → 底部选择器 → 选"通勤" → 指令通道切换运行活动。
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+      expect(find.byType(ActivityPickerHost), findsOneWidget);
+      final commute = find.descendant(
+        of: find.byType(ActivityPickerHost),
+        matching: find.text('通勤'),
+      );
+      expect(commute, findsOneWidget);
+      await tester.tap(commute);
+      await tester.pumpAndSettle();
+      expect(find.byType(ActivityPickerHost), findsNothing);
+      expect(
+        find.text('通勤'),
+        findsAtLeastNWidgets(2),
+        reason: '选择后计时条与焦点卡均显示新活动',
       );
 
       // 点"停止"→ 壳层经指令通道分发 → Snackbar 反馈 + 计时条回落未记录。
-      await tester.tap(find.descendant(
+      await tester.tap(
+        find.descendant(
           of: find.byType(GlobalTimerBar),
           matching: find.text('停止'),
-        ));
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('未在记录'), findsNWidgets(2), reason: '停止后回落未记录占位（两处）');
       expect(
@@ -328,9 +424,3 @@ void main() {
     });
   });
 }
-
-
-
-
-
-

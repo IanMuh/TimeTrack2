@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../components/activity_picker/activity_picker.dart';
 import '../components/feedback.dart';
 import '../components/page_frame.dart';
 import '../components/state_views.dart';
@@ -19,6 +18,7 @@ import '../utils/day_metrics.dart';
 import '../viewmodels/activity.dart';
 import '../viewmodels/commands/command_invocation.dart';
 import '../viewmodels/time_entry.dart';
+import 'timer_activity_picker.dart';
 import 'timer_quick_section.dart';
 import 'timer_widgets.dart';
 
@@ -110,124 +110,25 @@ class _TimerPageState extends ConsumerState<TimerPage> {
     _dispatch(CommandInvocation(name: 'switch', args: [activity.name]));
   }
 
-  Future<void> _openPicker({String? focusedActivityId}) async {
-    final model = _buildPickerModel();
-    final isWide = MediaQuery.sizeOf(context).width >= 600;
-    final events = ActivityPickerEvents(
-      onSelectActivity: _switchTo,
-      onCreateActivity: _createActivity,
-      onCreateCategory: (d) async => (await _categories.createCategory(
-        name: d.name,
-        color: d.color,
-        parentId: d.parentId,
-      )).isSuccess,
-      onEditCategory: (c) async => (await _categories.updateCategory(
-        name: c.name,
-        color: c.color,
-        parentId: c.parentId,
-        category: c,
-      )).isSuccess,
-      onDeleteCategory: (c) async =>
-          (await _categories.deleteCategory(c.id)).isSuccess,
-      onEditActivity: _editActivity,
-    );
-    if (isWide) {
-      await showActivityCategoryPickerDialog(
-        context,
-        model: model,
-        events: events,
-        currentActivityId: _runningActivityId(),
-      );
-    } else {
-      await showActivityCategoryPickerSheet(
-        context,
-        model: model,
-        events: events,
-        currentActivityId: _runningActivityId(),
-      );
-    }
-  }
+  Future<void> _openPicker() => showTimerActivityPicker(
+    context,
+    ref,
+    onSelect: _switchTo,
+    currentActivityId: _runningActivityId(),
+  );
+
+  Future<void> _editActivity(Activity activity) =>
+      showTimerActivityEditor(context, ref, activity);
+
+  Future<void> _editCategories() => showTimerCategoryManager(context, ref);
 
   String? _runningActivityId() => ref.read(timerSnapshotProvider).activityId;
-
-  ActivityPickerModel _buildPickerModel() {
-    final category = _categories;
-    final primary = <String, String?>{};
-    final all = <String, Set<String>>{};
-    for (final link in category.links) {
-      all.putIfAbsent(link.activityId, () => {}).add(link.categoryId);
-      if (link.isPrimary) primary[link.activityId] = link.categoryId;
-    }
-    // 无主分类键显式 null（"未分类"可辨识）。
-    for (final a in _loadedActivities) {
-      primary.putIfAbsent(a.id, () => null);
-      all.putIfAbsent(a.id, () => {});
-    }
-    return ActivityPickerModel(
-      activities: _loadedActivities,
-      categories: category.all,
-      descendantsOf: category.descendantsOf,
-      childrenByParent: category.childrenByParent,
-      ancestorChain: category.ancestorChains,
-      primaryCategoryIdByActivity: primary,
-      categoryIdsByActivity: all,
-    );
-  }
-
-  Future<bool> _createActivity(ActivityDraft draft) async {
-    // 经指令通道新建（activity_create，单条撤销记录）；从结果载荷取回
-    // 新活动实体以继续分类关联。
-    final result = await ref
-        .read(commandDispatcherProvider)
-        .dispatch(
-          CommandInvocation(
-            name: 'activity_create',
-            args: [draft.name],
-            options: {
-              'color': draft.color.toString(),
-              if (draft.oneOff) 'one_off': 'true',
-            },
-          ),
-        );
-    final created = _payloadOf(result);
-    if (created is! Activity) return false;
-    return _applyLinks(
-      created.id,
-      draft.mainCategoryId,
-      draft.secondaryCategoryIds,
-    );
-  }
 
   /// CommandResult 载荷提取（成功返回 data；失败/空载返回 null）。
   static Object? _payloadOf(CommandResult result) => switch (result) {
     final CommandSuccess success => success.data,
     final CommandFailure _ => null,
   };
-
-  Future<bool> _editActivity(Activity activity) async {
-    // 名/色支持；isOneOff 切换落库能力批次 5（仓储 updateActivity 仅名/色）。
-    final result = await ref
-        .read(activityRepositoryProvider)
-        .updateActivity(
-          activity: activity,
-          name: activity.name,
-          color: activity.color,
-        );
-    return result.isSuccess;
-  }
-
-  Future<bool> _applyLinks(
-    String activityId,
-    String? mainCategoryId,
-    List<String> secondaryIds,
-  ) async {
-    final result = await _categories.setActivityCategories(
-      activityId: activityId,
-      primaryCategoryId: mainCategoryId,
-      secondaryCategoryIds: secondaryIds,
-    );
-    return result.isSuccess;
-  }
 
   Future<void> _startTemporary() async {
     final name = l10n.timerTemporaryActivity;
@@ -311,17 +212,17 @@ class _TimerPageState extends ConsumerState<TimerPage> {
         onAction: _openPicker,
       );
     }
-    final visible = activities
-        .where((a) => a.isUnassigned || _matchesFilter(a))
-        .toList();
     final quick = TimerQuickSection(
       l10n: l10n,
       categoryFilterId: _categoryFilterId,
       rootCategories: _categories.childrenByParent[null] ?? const [],
       childrenByParent: _categories.childrenByParent,
+      categoryById: _categories.categoryById,
       ancestorChain: _categories.ancestorChains,
       descendantsOf: _categories.descendantsOf,
-      activities: visible,
+      // 计数与筛选都在快捷区内部完成：这里必须传全量活动，
+      // 否则切换分类后“全部/各分类”的角标会跟着筛选结果一起缩水。
+      activities: activities,
       categoryIdsByActivity: _categoryIdsByActivity(),
       runningActivityId: _runningActivityId(),
       pendingActivityId: _pendingActivityId,
@@ -329,7 +230,8 @@ class _TimerPageState extends ConsumerState<TimerPage> {
       onFilter: (id) => setState(() => _categoryFilterId = id),
       onActivityTap: _onActivityTap,
       onActivityDoubleTap: _onActivityDoubleTap,
-      onActivityLongPress: (_) => _openPicker(),
+      onActivityEdit: _editActivity,
+      onCategoryEdit: _editCategories,
       onTemporary: _startTemporary,
       onNewActivity: _openPicker,
     );
@@ -364,8 +266,10 @@ class _TimerPageState extends ConsumerState<TimerPage> {
     if (activityId == null) return null;
     final primary = _primaryCategoryIdOf(activityId);
     if (primary == null) return null;
+    final category = _categories.categoryById[primary];
+    if (category == null) return null;
     final chain = _categories.ancestorChains[primary] ?? const [];
-    return chain.isEmpty ? null : chain.join(' / ');
+    return [...chain, category.name].join(' / ');
   }
 
   String? _primaryCategoryIdOf(String activityId) {
@@ -393,17 +297,6 @@ class _TimerPageState extends ConsumerState<TimerPage> {
           (map[e.activityId] ?? Duration.zero) + e.durationUntil(now);
     }
     return map;
-  }
-
-  bool _matchesFilter(Activity activity) {
-    final filter = _categoryFilterId;
-    if (filter == null) return true;
-    final descendants = _categories.descendantsOf[filter] ?? const <String>{};
-    final cats = <String>{};
-    for (final link in _categories.links) {
-      if (link.activityId == activity.id) cats.add(link.categoryId);
-    }
-    return cats.contains(filter) || cats.any(descendants.contains);
   }
 
   void _onActivityTap(Activity activity) {

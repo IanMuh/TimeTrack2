@@ -57,7 +57,9 @@ class _CategoryNodeTileState extends State<CategoryNodeTile> {
       onTapDown: (d) => _lastPosition = d.globalPosition,
       child: Padding(
         padding: EdgeInsets.only(
-          left: 8 + (isFlat ? CategoryNodeTile._maxFlatDepth * 14.0 : depth * 14.0),
+          left:
+              8 +
+              (isFlat ? CategoryNodeTile._maxFlatDepth * 14.0 : depth * 14.0),
           top: 6,
           bottom: 6,
           right: 8,
@@ -97,7 +99,9 @@ class _CategoryNodeTileState extends State<CategoryNodeTile> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
                         color: foreground,
                       ),
                     ),
@@ -111,7 +115,10 @@ class _CategoryNodeTileState extends State<CategoryNodeTile> {
                     widget.ancestorPath!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
             ],
@@ -146,7 +153,10 @@ class FakeNodeTile extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         child: Row(
           children: [
-            SizedBox(width: 16, child: dot == null ? null : ActivityColorDot(dot!, size: 10)),
+            SizedBox(
+              width: 16,
+              child: dot == null ? null : ActivityColorDot(dot!, size: 10),
+            ),
             const SizedBox(width: 8),
             Text(
               label,
@@ -163,7 +173,9 @@ class FakeNodeTile extends StatelessWidget {
   }
 }
 
-/// 活动行：色点 + 名 + 临时/当前徽标；长按 = 编辑。
+/// 活动行：色点 + 名 + 分类路径 + 临时/当前徽标；长按 = 编辑。
+///
+/// 分类路径只在编辑/选择器里补充，便于在不分组的选择列表中按分类辨认活动。
 class ActivityRow extends StatelessWidget {
   const ActivityRow({
     super.key,
@@ -171,12 +183,16 @@ class ActivityRow extends StatelessWidget {
     required this.current,
     required this.onTap,
     this.onEdit,
+    this.categoryLabel,
+    this.categoryColor,
   });
 
   final Activity activity;
   final bool current;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
+  final String? categoryLabel;
+  final Color? categoryColor;
 
   @override
   Widget build(BuildContext context) {
@@ -193,13 +209,46 @@ class ActivityRow extends StatelessWidget {
             ActivityColorDot(Color(activity.color), size: 12),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                activity.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    activity.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (categoryLabel != null) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: categoryColor ?? scheme.outline,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            categoryLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
             if (activity.isOneOff) const SizedBox(width: 6),
@@ -220,8 +269,11 @@ class ActivityRow extends StatelessWidget {
             if (onEdit != null)
               Padding(
                 padding: const EdgeInsets.only(left: 8),
-                child: Icon(Icons.edit_outlined,
-                    size: 14, color: scheme.onSurfaceVariant),
+                child: Icon(
+                  Icons.edit_outlined,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
           ],
         ),
@@ -231,7 +283,11 @@ class ActivityRow extends StatelessWidget {
 }
 
 class _Badge extends StatelessWidget {
-  const _Badge({required this.label, required this.color, required this.textColor});
+  const _Badge({
+    required this.label,
+    required this.color,
+    required this.textColor,
+  });
 
   final String label;
   final Color color;
