@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -803,7 +804,37 @@ class _AppShellState extends ConsumerState<AppShell>
         return _buildReminderBanner() ?? const SizedBox.shrink();
       },
     );
-    return Scaffold(
+    return Shortcuts(
+      shortcuts: const {
+        // Ctrl+Z / Ctrl+Shift+Z（Ctrl+Y 亦作重做，Windows 习惯）。
+        SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
+        SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+            _RedoIntent(),
+        SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
+      },
+      child: Actions(
+        actions: {
+          _UndoIntent: CallbackAction<_UndoIntent>(
+            onInvoke: (_) {
+              if (!_textFieldHasFocus()) _dispatch(CommandInvocation(name: 'undo'));
+              // 文本输入聚焦时吞掉按键但不动全局撤销栈：让 EditableText
+              // 自己的 undo 处理；返回 null 表示「已处理」。
+              return null;
+            },
+          ),
+          _RedoIntent: CallbackAction<_RedoIntent>(
+            onInvoke: (_) {
+              if (!_textFieldHasFocus()) _dispatch(CommandInvocation(name: 'redo'));
+              return null;
+            },
+          ),
+        },
+        // 只有这些 intent 被 shortcut 触发时才走上面；其余保持默认。
+        child: Focus(
+          // 需要 autofocus 才能让 Shortcuts 在无输入焦点时收到按键；
+          // canRequestFocus:false 避免抢占页面内控件焦点。
+          autofocus: false,
+          child: Scaffold(
       body: isWide
           ? ResizableSplitView(
               key: const ValueKey('shell-resize-split'),
@@ -816,11 +847,7 @@ class _AppShellState extends ConsumerState<AppShell>
               minEndExtent: 600,
               semanticLabel: l10n.resizeSidebar,
               onStartExtentChanged: (value) => _sideNavWidth = value,
-              start: _SideNav(
-                shell: shell,
-                onUndo: () => _dispatch(CommandInvocation(name: 'undo')),
-                onRedo: () => _dispatch(CommandInvocation(name: 'redo')),
-              ),
+              start: _SideNav(shell: shell),
               end: Column(
                 children: [
                   banner,
@@ -839,6 +866,9 @@ class _AppShellState extends ConsumerState<AppShell>
                 _buildBottomNav(shell),
               ],
             ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -954,10 +984,49 @@ class _AppShellState extends ConsumerState<AppShell>
   // 全局计时条（常驻底部）
   // ---------------------------------------------------------------------------
 
+  /// 当前焦点是否落在文本输入上。
+  ///
+  /// 快捷键必须让位输入框：在备注/活动名里按 Ctrl+Z 应当是**文本撤销**，
+  /// 而不是冒到全局把上一条时间记录撤了。`EditableText` 的 undo 走自己的
+  /// `UndoHistory`，全局 Actions 一旦拦截就再也到不了它。
+  ///
+  /// 判据用「是否存在已聚焦的 EditableText」：`TextField` 内部的
+  /// `EditableText` 用的是自建 FocusNode（与 `TextField.focusNode` 不是同一
+  /// 实例），所以只比对传入的 focusNode 会漏判；这里递归整棵焦点范围内的
+  /// 元素，用 `Focus.of(...).hasFocus` 判定真实聚焦态。
+  ///
+  /// 模态路由会把 `primaryFocus` 设为自己的 `FocusScope`，故从 primaryFocus
+  /// 的 context 起向下扫描；同时向上查一层以覆盖非模态场景。
+  bool _textFieldHasFocus() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    if (ctx.widget is EditableText) return true;
+    if (ctx.findAncestorWidgetOfExactType<EditableText>() != null) return true;
+
+    var found = false;
+    void visit(Element element) {
+      if (found) return;
+      if (element.widget is EditableText) {
+        final focus = Focus.maybeOf(element);
+        if (focus != null && focus.hasFocus) {
+          found = true;
+          return;
+        }
+      }
+      element.visitChildElements(visit);
+    }
+
+    visit(ctx as Element);
+    return found;
+  }
+
   Widget _buildTimerBar({required bool compact}) {
     return Consumer(
       builder: (context, ref, _) {
         final snap = ref.watch(timerSnapshotProvider);
+        // 撤销/重做状态：栈变化即重建本条（不额外订阅时钟）。
+        final undo = ref.watch(undoStateProvider);
+        final l10n = AppLocalizations.of(context)!;
         // 1Hz 仅在计时中订阅：空闲时秒级 tick 不重建壳层。
         final now = snap.isRunning ? ref.watch(clockTickProvider) : null;
         var recording = false;
@@ -996,6 +1065,17 @@ class _AppShellState extends ConsumerState<AppShell>
                 )
               : null,
           onOpenTimer: () => widget.navigationShell.goBranch(0),
+          // 撤销/重做（UI 重建 PR-D：从侧栏底部移入本条，窄屏同样可用）。
+          canUndo: undo.canUndo,
+          canRedo: undo.canRedo,
+          undoTooltip: undo.lastUndoLabel == null
+              ? l10n.undoHint
+              : l10n.undoWithLabel(undo.lastUndoLabel!),
+          redoTooltip: undo.lastRedoLabel == null
+              ? l10n.redoHint
+              : l10n.redoWithLabel(undo.lastRedoLabel!),
+          onUndo: () => _dispatch(CommandInvocation(name: 'undo')),
+          onRedo: () => _dispatch(CommandInvocation(name: 'redo')),
         );
       },
     );
@@ -1109,16 +1189,10 @@ List<_NavSpec> _navSpecs(AppLocalizations l10n) {
 }
 
 /// 侧向导航（≥ 840，默认 232px，外框由可拖拽分隔线布局约束；品牌 + 导航 +
-/// 撤销/重做 + 同步状态）。
+/// 同步状态）。撤销/重做不在侧栏——见底部全局计时条（UI 重建 PR-D）。
 class _SideNav extends StatelessWidget {
-  const _SideNav({
-    required this.shell,
-    required this.onUndo,
-    required this.onRedo,
-  });
+  const _SideNav({required this.shell});
   final StatefulNavigationShell shell;
-  final VoidCallback onUndo;
-  final VoidCallback onRedo;
 
   /// 设计默认宽度；实际宽度由 [ResizableSplitView] 控制。
   static const double width = 232;
@@ -1171,9 +1245,9 @@ class _SideNav extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          // 撤销/重做组 + 同步状态（分隔线上方）。
+          // 撤销/重做已移入底部全局计时条（UI 重建 PR-D）：那里窄屏/宽屏都
+          // 可见，且与「刚做的操作」在同一视线内；侧栏底部只留同步状态。
           const Divider(),
-          _UndoRedoGroup(onUndo: onUndo, onRedo: onRedo),
           _SyncStatusText(),
           const SizedBox(height: 12),
         ],
@@ -1235,84 +1309,6 @@ class _SideNavItem extends StatelessWidget {
   }
 }
 
-/// 撤销/重做按钮组（桌面常驻，契约 §3.4）：状态来自 [undoStateProvider]；
-/// 点击经指令通道分发，反馈 Snackbar 由壳层统一弹。
-class _UndoRedoGroup extends ConsumerWidget {
-  const _UndoRedoGroup({required this.onUndo, required this.onRedo});
-
-  final VoidCallback onUndo;
-  final VoidCallback onRedo;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    final undo = ref.watch(undoStateProvider);
-    final undoLabel = undo.lastUndoLabel == null
-        ? null
-        : l10n.undoWithLabel(undo.lastUndoLabel!);
-    final redoLabel = undo.lastRedoLabel == null
-        ? null
-        : l10n.redoWithLabel(undo.lastRedoLabel!);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Row(
-        children: [
-          _UndoRedoButton(
-            icon: Icons.undo_rounded,
-            tooltip: undoLabel ?? l10n.undoHint,
-            onPressed: undo.canUndo ? onUndo : null,
-          ),
-          const SizedBox(width: 4),
-          _UndoRedoButton(
-            icon: Icons.redo_rounded,
-            tooltip: redoLabel ?? l10n.redoHint,
-            onPressed: undo.canRedo ? onRedo : null,
-          ),
-          const Spacer(),
-          // 分组标题（design：侧导航内"撤销 / 重做"小节）。
-          Text(
-            '${l10n.undo} / ${l10n.redo}',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UndoRedoButton extends StatelessWidget {
-  const _UndoRedoButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon, size: 18),
-      onPressed: onPressed,
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      // 禁用时保留 tooltip（Tooltip 自带手势，不依赖按钮状态；不可用原因
-      // 语义批次 5 补全）。
-      style: IconButton.styleFrom(
-        disabledForegroundColor: Theme.of(
-          context,
-        ).colorScheme.onSurface.withValues(alpha: 0.38),
-        minimumSize: const Size(36, 36),
-      ),
-    );
-  }
-}
-
 /// 底部同步状态小字（design：cloud 图标 + 状态；离线优先的可感知指示）。
 class _SyncStatusText extends StatelessWidget {
   const _SyncStatusText();
@@ -1357,4 +1353,14 @@ class _SyncStatusText extends StatelessWidget {
       },
     );
   }
+}
+
+/// 撤销意图（Ctrl+Z）。
+class _UndoIntent extends Intent {
+  const _UndoIntent();
+}
+
+/// 重做意图（Ctrl+Shift+Z / Ctrl+Y）。
+class _RedoIntent extends Intent {
+  const _RedoIntent();
 }

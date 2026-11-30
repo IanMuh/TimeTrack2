@@ -12,6 +12,10 @@ import '../l10n/app_localizations.dart';
 /// - **紧凑档（[compact]）**：活动名不省略（FittedBox 等比收缩而非截断）、
 ///   计时不省略，按钮收窄（契约 §3.3）。
 ///
+/// **撤销/重做**（UI 重建 PR-D）内联在本条右侧：计时信息与操作按钮之间由竖直
+/// 分隔线隔开。无论是否计时都显示——补记/删除/改分类都可能发生在未计时状态，
+/// 那时撤销最常用。窄屏同样可用（此前窄屏完全没有撤销入口）。
+///
 /// 切换活动选择器与计时页共用（`showTimerActivityPicker`），未提供
 /// [onSwitch] 时禁用并说明；停止/切换均经宿主回调落指令通道。
 class GlobalTimerBar extends StatelessWidget {
@@ -25,6 +29,12 @@ class GlobalTimerBar extends StatelessWidget {
     this.onStop,
     this.onSwitch,
     this.onOpenTimer,
+    this.canUndo = false,
+    this.canRedo = false,
+    this.undoTooltip,
+    this.redoTooltip,
+    this.onUndo,
+    this.onRedo,
   });
 
   /// 是否正在记录（宿主判定：运行条目非未分配活动）。
@@ -51,7 +61,27 @@ class GlobalTimerBar extends StatelessWidget {
   /// 回到计时页（契约 §3.3 入口）。
   final VoidCallback? onOpenTimer;
 
-  static const _barHeight = 56.0; // h-14（design/DESIGN_LANG.md）
+  /// 撤销/重做可用性（宿主由 `undoStateProvider` 取）。
+  final bool canUndo;
+  final bool canRedo;
+
+  /// 已本地化的按钮提示（含操作对象，如「撤销：新增条目」）。
+  ///
+  /// null 时用 [AppLocalizations.undoHint] / [AppLocalizations.redoHint] 兜底；
+  /// 禁用态同样显示，作为「为什么点不了」的说明。
+  final String? undoTooltip;
+  final String? redoTooltip;
+
+  final VoidCallback? onUndo;
+  final VoidCallback? onRedo;
+
+  /// 条高：容纳 44px 撤销/重做按钮后取 60（原 56）。
+  static const _barHeight = 60.0;
+
+  /// 撤销/重做按钮边长（方案 §6 的 44px 操作目标）；紧凑档收窄到 34
+  /// ——390 宽下还要和活动名/计时/停止/切换同排，44px 会溢出。
+  static const _actionSize = 44.0;
+  static const _compactActionSize = 34.0;
 
   @override
   Widget build(BuildContext context) {
@@ -66,31 +96,76 @@ class GlobalTimerBar extends StatelessWidget {
           border: Border(top: BorderSide(color: scheme.outline)),
         ),
         padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
-        child: compact
-            ? (isRecording ? _buildRunning(context) : _buildIdle(context))
-            : Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1024),
-                  child: isRecording
-                      ? _buildRunning(context)
-                      : _buildIdle(context),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: compact ? double.infinity : 1024),
+            child: Row(
+              children: [
+                // 左区：计时信息（未运行则弱化占位）。
+                Expanded(
+                  child: isRecording ? _buildRunning(context) : _buildIdle(context),
                 ),
-              ),
+                SizedBox(width: compact ? 6 : 12),
+                // 紧凑档省略分隔线：390 宽下再多 1px 竖直条 + 两侧间距就会
+                // 把「活动名/计时/停止/切换」挤到溢出（实测 17px）。
+                if (!compact) ...[
+                  const _BarSeparator(),
+                  const SizedBox(width: 8),
+                ],
+                // 右区：撤销/重做（始终显示，含未运行态与窄屏）。
+                _buildUndoRedo(context),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  /// 未运行占位：弱化呈现"未在记录"（灰点 + 灰字，无操作按钮）。
+  /// 撤销/重做图标按钮组。
+  ///
+  /// 禁用时保留 tooltip（IconButton 的 tooltip 在禁用态不触发，故用外层
+  /// Tooltip 包裹），让「不可用原因」始终可读。
+  Widget _buildUndoRedo(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final size = compact ? _compactActionSize : _actionSize;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _UndoRedoAction(
+          icon: Icons.undo_rounded,
+          tooltip: undoTooltip ?? l10n.undoHint,
+          onPressed: canUndo ? onUndo : null,
+          size: size,
+          compact: compact,
+        ),
+        if (!compact) const SizedBox(width: 2),
+        _UndoRedoAction(
+          icon: Icons.redo_rounded,
+          tooltip: redoTooltip ?? l10n.redoHint,
+          onPressed: canRedo ? onRedo : null,
+          size: size,
+          compact: compact,
+        ),
+      ],
+    );
+  }
+
+  /// 未运行占位：弱化呈现"未在记录"（灰点 + 灰字）。
   Widget _buildIdle(BuildContext context) {
     final theme = Theme.of(context);
     return Row(
       children: [
         _dot(theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
         const SizedBox(width: 8),
-        Text(
-          AppLocalizations.of(context)!.notRecording,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        Flexible(
+          child: Text(
+            AppLocalizations.of(context)!.notRecording,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ],
@@ -202,11 +277,20 @@ class GlobalTimerBar extends StatelessWidget {
       children: [
         // 活动名整块最大可用宽度：不挤占计时与按钮。
         Expanded(child: nameBlock),
-        const SizedBox(width: 12),
-        timeText,
-        const SizedBox(width: 12),
+        SizedBox(width: compact ? 8 : 12),
+        // 计时文字在大字号（textScaler 1.3）下也允许收缩：它是本条最长的
+        // 固定文本，390 宽 + 1.3 倍缩放时曾溢出 9.2px。FittedBox 等比缩到
+        // 放得下，不截断（契约 §3.3「计时不得省略」）。
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: timeText,
+          ),
+        ),
+        SizedBox(width: compact ? 8 : 12),
         stopButton,
-        const SizedBox(width: 8),
+        SizedBox(width: compact ? 6 : 8),
         switchButton,
       ],
     );
@@ -224,5 +308,62 @@ class GlobalTimerBar extends StatelessWidget {
   static String _formatElapsed(Duration d) {
     String two(int v) => v.toString().padLeft(2, '0');
     return '${two(d.inHours)}:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
+  }
+}
+
+/// 计时信息与撤销/重做之间的竖直分隔线。
+class _BarSeparator extends StatelessWidget {
+  const _BarSeparator();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 1,
+      height: 24,
+      color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.6),
+    );
+  }
+}
+
+/// 计时条内的撤销/重做单键（44×44 操作目标，紧凑档 38）。
+///
+/// 用外层 [Tooltip] 而非 `IconButton.tooltip`：后者在 `onPressed == null` 时
+/// 不触发，而禁用态恰恰最需要「为什么点不了」的说明。
+class _UndoRedoAction extends StatelessWidget {
+  const _UndoRedoAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    required this.size,
+    required this.compact,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double size;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        onPressed: onPressed,
+        icon: Icon(icon, size: compact ? 18 : 20),
+        // 只约束最小点击区，不用 maximumSize（与 Tooltip 组合时会把内部
+        // Row 压到几像素并触发溢出）。
+        style: IconButton.styleFrom(
+          minimumSize: Size(size, size),
+          padding: EdgeInsets.zero,
+          foregroundColor: scheme.onSurfaceVariant,
+          disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.3),
+        ),
+        // 置空交给外层 Tooltip 控制——IconButton 自带 tooltip 在禁用态不触发。
+        tooltip: null,
+        visualDensity: VisualDensity.compact,
+      ),
+    );
   }
 }
