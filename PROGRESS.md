@@ -324,6 +324,37 @@ slicesForRange/computeDayMetrics）+ 自然语言→指令解析。
 - **PR-A（feat/ui-rebuild-foundation）**：新增布局令牌 `lib/constants/layout.dart`（断点 600/840/1280、内容宽 timer 1440·today 1120·stats 1440·settings 1280·form 760）、`lib/components/page_frame.dart`；壳层去掉全壳统一 1024 限宽，内容宽度由各页面声明；计时/今日/统计/设置页包 `PageFrame`；Windows 窗口最小尺寸 960×640（`WM_GETMINMAXINFO`）；`test/components/page_frame_test.dart` 3 例。验收：analyze 0 / 全部测试绿。
 - **PR-B（feat/ui-timer-page）**：计时页重做——焦点区留白压缩；活动区从 4 列大卡片改为**按分类分组的紧凑列表**（行高 56：色点 + 名称 15 + 分类路径 12 + 今日时长 13；运行中左侧主色条 + 淡底；待确认主色描边 + 静态提示图标）；搜索框即时过滤（名称/路径）+ 空态；列数 <640 单列 / ≥640 双列 / ≥1200 三列（每列最小 320）。新增 `lib/pages/timer_quick_section.dart`（旧 `TimerQuickSection`/`_ActivityCard` 从 timer_widgets 移除）；新增 `timerNoMatch` 文案（中/英）。测试：`test/ui/timer_quick_section_test.dart` 5 例（480/800/1280 三档、搜索过滤+空态、运行时长、待确认提示）。验收：analyze 0 / 815 测试绿。
 - **PR-D 设置部分（feat/ui-settings-routes）**：设置路由化主从——`/settings` 父路由 + 十分区子路由 `/settings/:section`；宽屏 redirect 直达 `/settings/general`（左 240 扁平导航 + 右单分区 760），窄屏列表页（行 56，push 进入/返回可回）；只构建当前分区；页面切换 NoTransitionPage（默认 Zoom 过渡叠显虚影非意图）。已知坑两条：go_router 父路由 redirect 的 `state.matchedLocation` 恒为父段（判定必须用 `state.uri.path`）；分支挂载时列表页可能离屏构建，build 期宽屏补跳会劫持子路由深链（不做补跳）。更新 Snackbar 深链 `/settings/update`、统计页 AI 引导 `/settings/ai`。
+- **PR-B'（feat/ui-refactor）**：计时页交互二轮重做 + 侧栏分隔线 + 分类管理——
+  - `ResizableSplitView`（`lib/components/resizable_split_view.dart`）：通用可拖拽
+    分隔线，鼠标拖拽/方向键微调（Shift 加速）/双击复位/悬停与键盘焦点高亮/
+    minStart-maxStart-minEnd 约束/无障碍增减；指针焦点不常亮。壳层侧导航用它
+    替换固定 232px（200–360 可拖，正文保底 600）。测试 6 例。
+  - 焦点区改**环形计时**：固定缺口（正下方 22% 周长）+ 运行中高光沿弧循环
+    （1Hz tick + 1s 线性补间，无无限动画控制器）；白天蓝绿、暗色青绿且压暗底弧；
+    字号按宽度 72/60/48；窗口 <840 仍左右分栏各半居中；正文 <520 缩环。
+  - 快捷活动改**按行跨列填充**的紧凑列表（修"单分类只占一列、宽屏右侧全空"）：
+    桌面行高 56、移动端 64 拆两行（名称/路径+时长）；≥1200 三列、其余双列；
+    分类只写在卡片内不渲染分组头；搜索 + chips 计数始终基于全量活动。
+  - 交互：单点选中/再击确认/双击直切；长按或编辑图标直接开活动编辑表单。
+  - **分类管理弹窗**（`lib/components/activity_picker/category_manager.dart`）：
+    文件夹树 + 事项 64px 卡片网格、拖拽归类（只写主分类保留副分类）、红色 X
+    仅解除关联、箭头折叠直属事项与子文件夹、未分类置顶；宽屏左树右两列网格，
+    窄屏单栏树内嵌事项（长按拖动 vs 滚动消歧）。
+  - **选择器共用**（`lib/pages/timer_activity_picker.dart`）：焦点卡与全局计时条
+    共用同一装配（模型/分类增删改/活动编辑）；全局计时条「切换活动」由禁用改
+    可用并经 `switch` 指令通道分发。移动端抽屉限 560 / ≤68% 视口；活动编辑
+    表单 ≤520、分类表单 ≤420；活动行补主分类色点 + 完整路径。
+  - `ActivityPickerEvents.onEditActivityCategories`：活动本体与分类链接分两步写，
+    保存活动编辑时同步主/副分类（旧调用方不传则只改名称/颜色）。
+  - **schema v4 修复**（`fix(data)` 独立 commit）：v3 迁移把 `use24HourFormat`
+    列名手写成 `use_24_hour_format`，导致升级到 v3 的库每次 `SettingsStore.save`
+    抛 "no column named use24_hour_format"——设置页（含暗色模式）全部静默失效。
+    v4 原地 `RENAME COLUMN` 修复并保留旧值，列名已正确的库幂等跳过；迁移测试
+    补列名不变量 + 迁移后写入读回回归。
+  - Windows 入口 `--no-window-min-size`：开发期解除 960×640 下限，便于拖到手机
+    宽度检查移动布局，默认行为不变。
+  - 验收：analyze 0 / 全量 837 测试绿 / `flutter build windows` debug 与 release
+    均通过。
 - 后续：PR-C 统计页（两栏 + 响应式图表 + 分类树表）、PR-D 撤销/重做改版。
 
 ## 关键约定（实现勿破坏）
