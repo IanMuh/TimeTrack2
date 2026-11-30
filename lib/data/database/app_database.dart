@@ -227,7 +227,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(driftDatabase(name: 'timetrack'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -279,7 +279,7 @@ class AppDatabase extends _$AppDatabase {
               'INTEGER NOT NULL DEFAULT 1',
             );
             await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN use_24_hour_format '
+              'ALTER TABLE profile_settings ADD COLUMN use24_hour_format '
               'BOOLEAN NOT NULL DEFAULT 1',
             );
             await customStatement(
@@ -305,6 +305,28 @@ class AppDatabase extends _$AppDatabase {
               await customStatement(
                 'ALTER TABLE tracking_rules ADD COLUMN enabled '
                 'BOOLEAN NOT NULL DEFAULT 1',
+              );
+            }
+          }
+          // 批次 4 修复（schema v4）：v3 迁移把 `use24HourFormat` 的列名手写成
+          // `use_24_hour_format`，而 drift 生成的列名按驼峰拆分为
+          // `use24_hour_format`——升级到 v3 的库因此**每次 SettingsStore.save
+          // 都抛 "table profile_settings has no column named use24_hour_format"**，
+          // 设置页（含暗色模式）的修改全部静默失败、profile_settings 连行都写
+          // 不进去。v4 原地改名修复（保留旧列值），列名已正确的库幂等跳过。
+          if (from < 4) {
+            final legacyColumn = await customSelect(
+              "SELECT 1 FROM pragma_table_info('profile_settings') "
+              "WHERE name = 'use_24_hour_format'",
+            ).get();
+            final fixedColumn = await customSelect(
+              "SELECT 1 FROM pragma_table_info('profile_settings') "
+              "WHERE name = 'use24_hour_format'",
+            ).get();
+            if (legacyColumn.isNotEmpty && fixedColumn.isEmpty) {
+              await customStatement(
+                'ALTER TABLE profile_settings RENAME COLUMN '
+                'use_24_hour_format TO use24_hour_format',
               );
             }
           }
