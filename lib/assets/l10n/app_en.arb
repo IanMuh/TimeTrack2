@@ -455,6 +455,16 @@
   "stFilterTitle": "Category filter",
   "stFilterAll": "All",
   "stFilterNone": "Clear",
+  "stFilterSelected": "{n} selected",
+  "@stFilterSelected": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "stFilterDrillHint": "Click a category row to add it to the filter",
+  "stTotal": "Total",
   "stDailyChart": "Daily distribution",
   "stShareChart": "Share",
   "stDailyDetail": "Daily detail",

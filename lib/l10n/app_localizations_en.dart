@@ -1416,6 +1416,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stFilterNone => 'Clear';
 
   @override
+  String stFilterSelected(int n) {
+    return '$n selected';
+  }
+
+  @override
+  String get stFilterDrillHint =>
+      'Click a category row to add it to the filter';
+
+  @override
+  String get stTotal => 'Total';
+
+  @override
   String get stDailyChart => 'Daily distribution';
 
   @override

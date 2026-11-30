@@ -1395,6 +1395,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stFilterNone => '清空';
 
   @override
+  String stFilterSelected(int n) {
+    return '已选 $n';
+  }
+
+  @override
+  String get stFilterDrillHint => '点击分类行可加入筛选';
+
+  @override
+  String get stTotal => '总计';
+
+  @override
   String get stDailyChart => '每日分布';
 
   @override
