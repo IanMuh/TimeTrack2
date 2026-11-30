@@ -15,6 +15,7 @@ import '../stores/category_store.dart';
 import '../stores/settings_store.dart';
 import '../utils/day_metrics.dart' show formatHm;
 import '../viewmodels/stats/stats_models.dart';
+import '../viewmodels/stats/stats_snapshot.dart';
 import '../viewmodels/time_entry.dart';
 import 'stats_widgets.dart';
 
@@ -38,12 +39,15 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   DateTime _customEnd = _today();
   StatsDimension _dimension = StatsDimension.categoryTree;
   bool _excludeAuto = false;
-  bool _filterExpanded = false;
   final Set<String> _selectedCategories = {};
   final Set<String> _treeExpanded = {};
 
   /// 范围条目只读快照：build 期从 provider 同步（明细/按日聚合用）。
   List<TimeEntry> _entries = const [];
+
+  /// 上一次成功算出的统计快照：family 换键后新键算完前用它占位，
+  /// 避免改筛选/维度时整页闪 loading（见 build 内注释）。
+  StatsSnapshot? _lastSnapshot;
 
   static DateTime _today() {
     final n = DateTime.now();
@@ -146,9 +150,13 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       categoryFilterIds: _selectedCategories,
     );
     final async = ref.watch(statsProvider(query));
-    final snapshot = async.value;
+    // 筛选/维度/范围变更 = family 换键 → 新键无缓存值，`async.value` 为 null。
+    // 直接据此渲染会把整页闪成 loading（改一次筛选闪一次，点分类行下钻时
+    // 行本身消失导致无法二次点击取消）。保留上一份快照在新键算完前继续渲染，
+    // 只有首帧无任何快照时才显示 loading。
+    final snapshot = async.value ?? _lastSnapshot;
+    if (async.value != null) _lastSnapshot = async.value;
     final scheme = Theme.of(context).colorScheme;
-    final wide = MediaQuery.sizeOf(context).width >= 840;
 
     if (async.hasError && !async.hasValue) {
       return ErrorStateView(
@@ -157,11 +165,82 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       );
     }
 
-    final body = ListView(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
+    // 「排除自动」开关属工具栏级过滤，主从两栏都要显示——移出 _buildMainArea
+    // 提到页头下，否则常驻筛选栏形态下它会被卷进右侧滚动区。
+    return PageFrame(
+      maxWidth: AppContentWidth.stats,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 断点按**视口**宽（方案 §5 的 ≥1200 语义），同时要求正文可用宽
+          // 容得下「280 筛选 + 16 间距 + 正文最小 420」——壳层侧栏可拖到 360，
+          // 只看视口会在拖宽后把正文挤到不可读；只看正文又会把 1280 窗口
+          // （正文 1048）误判为窄档。
+          final twoPane =
+              MediaQuery.sizeOf(context).width >= AppBreakpoints.masterDetail &&
+              constraints.maxWidth >=
+                  AppLayout.filterPane + AppSpacing.lg + 420;
+          final content = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildHeader(scheme, twoPane: twoPane),
+              const SizedBox(height: 14),
+              Expanded(
+                child: twoPane
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 筛选栏固定宽度、独立滚动，不随右侧内容滚走。
+                          SizedBox(
+                            width: AppLayout.filterPane,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(bottom: 24),
+                              child: _buildFilterCard(scheme),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.lg),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              // 右列单独收敛到 1120（方案 §5）：外层 PageFrame
+                              // 仍 1440，超宽窗口下正文不再被拉到难读的行宽。
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: AppLayout.statsContent,
+                                ),
+                                child: _buildScrollBody(snapshot, scheme),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : _buildScrollBody(snapshot, scheme),
+              ),
+            ],
+          );
+          // 竖直方向铺满：两栏形态下左右各自滚动需要确定高度，否则 Row 内的
+          // SingleChildScrollView 在 ListView/Column 祖先下拿到无约束高度。
+          return SizedBox(
+            height: constraints.maxHeight,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.xl,
+                AppSpacing.xl,
+                0,
+              ),
+              child: content,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 右侧滚动内容（工具栏之后的全部：维度/开关/聚合行/图表/明细）。
+  Widget _buildScrollBody(dynamic snapshot, ColorScheme scheme) {
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 40),
       children: [
-        _buildToolbar(scheme),
-        const SizedBox(height: 16),
         if (snapshot == null)
           const LoadingStateView()
         else if (snapshot.rows.isEmpty && _filteredEntries.isEmpty)
@@ -173,85 +252,176 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             onAction: () => context.go('/timer'),
           )
         else
-          wide
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(width: 260, child: _buildFilterCard(scheme)),
-                    const SizedBox(width: 16),
-                    Expanded(child: _buildMainArea(snapshot, scheme)),
-                  ],
-                )
-              : Column(
-                  children: [
-                    _buildCompactFilter(scheme),
-                    _buildMainArea(snapshot, scheme),
-                  ],
-                ),
+          _buildMainArea(snapshot, scheme),
       ],
     );
-    return PageFrame(maxWidth: AppContentWidth.stats, child: body);
   }
 
-  Widget _buildToolbar(ColorScheme scheme) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
+  /// 页头两行（方案 §5）：
+  /// - 第一行：标题 + 范围 segmented + 日期步进 + AI 入口；
+  /// - 第二行：总计（大字）+ 排除自动开关 + 筛选弹层入口（非两栏形态）。
+  Widget _buildHeader(ColorScheme scheme, {required bool twoPane}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.navStats,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.3,
-          ),
-        ),
-        IconButton(
-          tooltip: l10n.todayPrevDay,
-          icon: const Icon(Icons.chevron_left_rounded),
-          onPressed: () => _shift(-1),
-        ),
-        IconButton(
-          tooltip: l10n.todayNextDay,
-          icon: const Icon(Icons.chevron_right_rounded),
-          onPressed: () => _shift(1),
-        ),
-        _segmented(
-          options: [
-            l10n.stRangeToday,
-            l10n.stRangeYesterday,
-            l10n.stRangeThisWeek,
-            l10n.stRangeLastWeek,
-            l10n.stRangeCustom,
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              l10n.navStats,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.3,
+              ),
+            ),
+            IconButton(
+              tooltip: l10n.todayPrevDay,
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => _shift(-1),
+            ),
+            IconButton(
+              tooltip: l10n.todayNextDay,
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: () => _shift(1),
+            ),
+            _segmented(
+              options: [
+                l10n.stRangeToday,
+                l10n.stRangeYesterday,
+                l10n.stRangeThisWeek,
+                l10n.stRangeLastWeek,
+                l10n.stRangeCustom,
+              ],
+              selected: _rangeIndex,
+              onSelect: _selectRange,
+            ),
+            // AI 入口（二期预留：未配置点击引导，不报错——契约 §4.4）。
+            OutlinedButton.icon(
+              onPressed: _showAiGuide,
+              icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+              label: Text(l10n.stAiButton),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xfff59e0b).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                l10n.stAiPhase2,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xffb45309),
+                ),
+              ),
+            ),
           ],
-          selected: _rangeIndex,
-          onSelect: _selectRange,
         ),
-        // AI 入口（二期预留：未配置点击引导，不报错——契约 §4.4）。
-        OutlinedButton.icon(
-          onPressed: _showAiGuide,
-          icon: const Icon(Icons.auto_awesome_rounded, size: 14),
-          label: Text(l10n.stAiButton),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-          decoration: BoxDecoration(
-            color: const Color(0xfff59e0b).withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(999),
+        const SizedBox(height: AppSpacing.sm),
+        _buildSummaryRow(scheme, twoPane: twoPane),
+      ],
+    );
+  }
+
+  /// 非两栏形态的筛选入口：弹层呈现（方案 §5「否则折叠为筛选弹层」）。
+  ///
+  /// 两栏形态下返回空占位——筛选栏已常驻左侧，不需要二次入口。
+  Widget _buildCompactFilterEntry(ColorScheme scheme, {required bool twoPane}) {
+    if (twoPane) return const SizedBox.shrink();
+    return OutlinedButton.icon(
+      onPressed: () => _showFilterSheet(scheme),
+      icon: const Icon(Icons.filter_alt_outlined, size: 15),
+      label: Text(
+        _selectedCategories.isEmpty
+            ? l10n.stFilterTitle
+            : l10n.stFilterSelected(_selectedCategories.length),
+        style: const TextStyle(fontSize: 12.5),
+      ),
+    );
+  }
+
+  Future<void> _showFilterSheet(ColorScheme scheme) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
           ),
-          child: Text(
-            l10n.stAiPhase2,
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: Color(0xffb45309),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              0,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            child: StatefulBuilder(
+              // 弹层内勾选即时反映到筛选树；`mutate` 已同时调用页面 setState，
+              // 故关闭弹层后页头「已选 N」也是最新值。
+              builder: (context, setSheetState) => _buildFilterCard(
+                scheme,
+                onChanged: () => setSheetState(() {}),
+              ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// 页头第二行：总计 + 排除自动 + 筛选入口（非两栏形态）。
+  ///
+  /// [twoPane] 由 build 统一判定后传入——入口的显示与否必须与筛选栏是否
+  /// 常驻同源，否则「视口够宽但侧栏拖宽致正文不足」时会两处都没有筛选入口。
+  Widget _buildSummaryRow(ColorScheme scheme, {required bool twoPane}) {
+    final total = _rangeTotal;
+    return Wrap(
+      spacing: AppSpacing.lg,
+      runSpacing: AppSpacing.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.stTotal,
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            // 总计 28px（方案 §5）：范围可用宽的综合读数，放页头而非聚合区。
+            TnumText(
+              formatHm(total),
+              style: const TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.5,
+              ),
+            ),
+          ],
+        ),
+        // 排除自动条目开关（compute 下沉后聚合行/图表/明细同口径，批次 5b）。
+        AppToggle(
+          value: _excludeAuto,
+          onChanged: (v) => setState(() => _excludeAuto = v),
+          label: l10n.stExcludeAuto,
+        ),
+        _buildCompactFilterEntry(scheme, twoPane: twoPane),
       ],
     );
   }
+
+  /// 范围合计（按当前过滤口径）：页头总计与图表同源，避免两个数字打架。
+  ///
+  /// 用 `_filteredEntries` 而非快照 `totalDuration`——后者含被维度归并到
+  /// 「其他」之外的口径差异，且加载中不可得；明细/柱图已按页内过滤计算。
+  Duration get _rangeTotal =>
+      _byDay.values.fold(Duration.zero, (sum, d) => sum + d);
 
   void _showAiGuide() {
     showAppConfirmationDialog(
@@ -353,7 +523,14 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     );
   }
 
-  Widget _buildFilterCard(ColorScheme scheme) {
+  /// 分类筛选树卡片。[onChanged] 供弹层形态在勾选后刷新自身（setState 由
+  /// 宿主提供）；两栏形态传 null，重建走页面自身 setState。
+  Widget _buildFilterCard(ColorScheme scheme, {VoidCallback? onChanged}) {
+    void mutate(VoidCallback action) {
+      setState(action);
+      onChanged?.call();
+    }
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -367,47 +544,22 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         childrenByParent: _categories.childrenByParent,
         selected: _selectedCategories,
         expanded: _treeExpanded,
-        onToggleSelect: (id) => setState(() {
+        onToggleSelect: (id) => mutate(() {
           _selectedCategories.contains(id)
               ? _selectedCategories.remove(id)
               : _selectedCategories.add(id);
         }),
-        onToggleExpand: (id) => setState(() {
+        onToggleExpand: (id) => mutate(() {
           _treeExpanded.contains(id)
               ? _treeExpanded.remove(id)
               : _treeExpanded.add(id);
         }),
-        onAll: () => setState(() {
+        onAll: () => mutate(() {
           _selectedCategories.addAll(_categories.all.map((c) => c.id));
         }),
-        onNone: () => setState(() {
+        onNone: () => mutate(() {
           _selectedCategories.clear();
         }),
-      ),
-    );
-  }
-
-  Widget _buildCompactFilter(ColorScheme scheme) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextButton.icon(
-            onPressed: () => setState(() => _filterExpanded = !_filterExpanded),
-            icon: Icon(
-              _filterExpanded
-                  ? Icons.keyboard_arrow_up_rounded
-                  : Icons.keyboard_arrow_down_rounded,
-              size: 16,
-            ),
-            label: Text(
-              '${l10n.stFilterTitle}（${_selectedCategories.length}）',
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-          if (_filterExpanded) _buildFilterCard(scheme),
-        ],
       ),
     );
   }
@@ -442,48 +594,52 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           },
         ),
         const SizedBox(height: 8),
-        // 排除自动条目开关（compute 下沉后聚合行/图表/明细同口径，批次 5b）。
-        Row(
-          children: [
-            AppToggle(
-              value: _excludeAuto,
-              onChanged: (v) {
-                setState(() => _excludeAuto = v);
-              },
-              label: l10n.stExcludeAuto,
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            l10n.stExcludeAutoHint,
-            style: TextStyle(
-              fontSize: 10.5,
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-            ),
+        // 「排除自动」开关已提到页头 _buildSummaryRow（主从两栏都能看到，
+        // 且不随右侧滚动区滚走）；此处只保留口径说明。
+        Text(
+          l10n.stExcludeAutoHint,
+          style: TextStyle(
+            fontSize: 10.5,
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
           ),
         ),
         const SizedBox(height: 14),
         // 聚合行（树维度含折叠；全宽行——契约"树统计覆盖全屏宽"）。
         ..._buildRows(snapshot, scheme),
         const SizedBox(height: 18),
-        // 图表区。
-        _card(
-          scheme,
-          l10n.stDailyChart,
-          StDailyBarChart(
-            days: _byDay.keys.toList()..sort(),
-            values: [
-              for (final d in (_byDay.keys.toList()..sort())) _byDay[d]!,
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _card(
-          scheme,
-          l10n.stShareChart,
-          StSharePieChart(slices: _slices(snapshot)),
+        // 图表区：≥1024 柱图(flex 3) : 环图(flex 2) 并排、高 240；否则堆叠
+        // （方案 §5）。断点用局部可用宽而非窗口宽——壳层侧栏可拖宽。
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final bar = _card(
+              scheme,
+              l10n.stDailyChart,
+              StDailyBarChart(
+                days: _byDay.keys.toList()..sort(),
+                values: [
+                  for (final d in (_byDay.keys.toList()..sort())) _byDay[d]!,
+                ],
+              ),
+            );
+            final pie = _card(
+              scheme,
+              l10n.stShareChart,
+              StSharePieChart(slices: _slices(snapshot)),
+            );
+            // 阈值对**图表区可用宽**判定（方案 §5「≥1024 并排」）：不扣除
+            // 卡片内边距——1024 是可绘制区宽度的下限，低于它就堆叠。
+            if (constraints.maxWidth < 1024) {
+              return Column(children: [bar, const SizedBox(height: 14), pie]);
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 3, child: bar),
+                const SizedBox(width: 14),
+                Expanded(flex: 2, child: pie),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 14),
         _buildDailyDetail(scheme),
@@ -500,11 +656,21 @@ class _StatsPageState extends ConsumerState<StatsPage> {
     for (final row in rows) {
       final hidden = row.ancestorIds.any(collapsedAncestors.contains);
       if (hidden) continue;
+      final drillTarget = _drillTargetOf(row.id);
       out.add(
         StTreeRow(
           row: row,
           totalDuration: snapshot.totalDuration,
           collapsed: _treeExpanded.contains('row:${row.id}'),
+          // 下钻只对分类行开放（方案 §5「行点击下钻/筛选，与左侧筛选树选中
+          // 态同步」）。行 id 形如 `category:<id>` / `activity:<id>` /
+          // `bucket:<label>` / `category:<id>:bucket:<label>`——只有纯分类行
+          // 能映射到筛选树；活动/区间行传 null 保持 inert，不给假的可点反馈。
+          onDrillDown:
+              drillTarget == null ? null : () => _drillIntoCategory(drillTarget),
+          selected:
+              drillTarget != null &&
+              _selectedCategories.contains(drillTarget),
           onToggle: () => setState(() {
             final key = 'row:${row.id}';
             _treeExpanded.contains(key)
@@ -524,6 +690,31 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       }
     }
     return out;
+  }
+
+  /// 行 id → 可下钻的分类 id（仅纯分类行，且排除 `category:none`）。
+  ///
+  /// `category:<id>:bucket:<label>` 是「分类 × 时长」交叉维度，一行对应分类
+  /// 与区间的组合，下钻到该分类只缩小了分类轴、区间轴仍生效——语义含糊，
+  /// 故不做（宁可不给，也不给半对的行为）。
+  String? _drillTargetOf(String rowId) {
+    if (!rowId.startsWith('category:')) return null;
+    final rest = rowId.substring('category:'.length);
+    if (rest.contains(':')) return null;
+    if (rest == 'none') return null;
+    // 分类已被删除时筛选目标无意义（筛选树里也不会有该节点）。
+    if (!_categories.all.any((c) => c.id == rest)) return null;
+    return rest;
+  }
+
+  /// 分类行点击：在筛选集中切换该分类（与左侧筛选树同一份状态，天然双向
+  /// 同步——勾选/取消只改 `_selectedCategories`，两处读同一集合）。
+  void _drillIntoCategory(String categoryId) {
+    setState(() {
+      _selectedCategories.contains(categoryId)
+          ? _selectedCategories.remove(categoryId)
+          : _selectedCategories.add(categoryId);
+    });
   }
 
   /// 行过滤已下沉 compute（批次 5b）：快照行即按当前筛选/排除自动计算
