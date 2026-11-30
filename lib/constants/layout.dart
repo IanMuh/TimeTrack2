@@ -11,6 +11,21 @@ abstract final class AppBreakpoints {
 
   /// 宽档：≥ 1280 多列列表、图表并排。
   static const double wide = 1280;
+
+  /// 主从（筛选栏常驻）断点：≥ 1200 筛选栏与内容并列常驻，否则折叠为弹层
+  /// （`docs/UI重建方案.md` §5）。取 1200 而非 840：扣掉 280 筛选栏 + 16
+  /// 间距后正文仍须放下并排图表与树表，840 下正文只剩 544 会被压扁。
+  static const double masterDetail = 1200;
+}
+
+/// 页面内局部布局尺寸（区别于「内容最大宽」）。
+abstract final class AppLayout {
+  /// 统计页左侧筛选栏宽度（方案 §5）。
+  static const double filterPane = 280;
+
+  /// 统计页右侧内容列最大宽（方案 §5）：外层 PageFrame 仍按 1440 铺设，
+  /// 右列单独收敛到 1120 以保证图表/树表行宽可读。
+  static const double statsContent = 1120;
 }
 
 /// 各页面内容最大宽度（按语义分配，不再全壳统一 1024）。

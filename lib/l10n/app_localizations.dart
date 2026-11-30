@@ -2768,6 +2768,24 @@ abstract class AppLocalizations {
   /// **'清空'**
   String get stFilterNone;
 
+  /// No description provided for @stFilterSelected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已选 {n}'**
+  String stFilterSelected(int n);
+
+  /// No description provided for @stFilterDrillHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点击分类行可加入筛选'**
+  String get stFilterDrillHint;
+
+  /// No description provided for @stTotal.
+  ///
+  /// In zh, this message translates to:
+  /// **'总计'**
+  String get stTotal;
+
   /// No description provided for @stDailyChart.
   ///
   /// In zh, this message translates to:

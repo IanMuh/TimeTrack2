@@ -455,6 +455,16 @@
   "stFilterTitle": "分类筛选",
   "stFilterAll": "全选",
   "stFilterNone": "清空",
+  "stFilterSelected": "已选 {n}",
+  "@stFilterSelected": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "stFilterDrillHint": "点击分类行可加入筛选",
+  "stTotal": "总计",
   "stDailyChart": "每日分布",
   "stShareChart": "占比分布",
   "stDailyDetail": "每日明细",
