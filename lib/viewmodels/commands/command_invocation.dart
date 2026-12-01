@@ -205,3 +205,17 @@ class CommandFailure extends CommandResult {
   @override
   int get hashCode => Object.hash(runtimeType, reason);
 }
+
+/// 指令成功消息的**语义标识**（非用户可见文案）。
+///
+/// 用途：`CommandDispatcher` 是纯逻辑层（不 import l10n），但部分成功提示
+/// 需要带业务对象（如「已切换到「学习」」）。做法是 dispatcher 把对象放进
+/// [CommandSuccess.data]、把这里的标识放进 `message`，由 UI 层按标识选 ARB
+/// 模板拼装——比在中文字面量上做匹配稳定（改文案不会漏接）。
+abstract final class CommandMessages {
+  /// 切换活动成功；`data` 为目标活动名。
+  static const String switchedToActivity = 'cmd:switched_to_activity';
+
+  /// 停止当前活动成功；`data` 为被停止活动名（可能为 null）。
+  static const String stoppedActivity = 'cmd:stopped_activity';
+}

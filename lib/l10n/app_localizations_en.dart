@@ -90,6 +90,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get commandDone => 'Done';
 
   @override
+  String switchedToActivity(String name) {
+    return 'Switched to \"$name\"';
+  }
+
+  @override
+  String get stoppedCurrentActivity => 'Stopped current activity';
+
+  @override
+  String stoppedActivity(String name) {
+    return 'Stopped \"$name\"';
+  }
+
+  @override
   String get notStartedRecord => 'No active session';
 
   @override

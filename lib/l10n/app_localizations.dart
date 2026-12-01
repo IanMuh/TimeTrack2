@@ -254,6 +254,24 @@ abstract class AppLocalizations {
   /// **'已完成'**
   String get commandDone;
 
+  /// No description provided for @switchedToActivity.
+  ///
+  /// In zh, this message translates to:
+  /// **'已切换到「{name}」'**
+  String switchedToActivity(String name);
+
+  /// No description provided for @stoppedCurrentActivity.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止当前活动'**
+  String get stoppedCurrentActivity;
+
+  /// No description provided for @stoppedActivity.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止「{name}」'**
+  String stoppedActivity(String name);
+
   /// No description provided for @notStartedRecord.
   ///
   /// In zh, this message translates to:

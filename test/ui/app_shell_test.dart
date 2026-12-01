@@ -352,12 +352,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('未在记录'), findsNWidgets(2), reason: '停止后回落未记录占位（两处）');
+      // 提示带具体活动名（此前已切到「通勤」），不是通用文案。
       expect(
-        find.text('已停止当前活动'),
+        find.text('已停止「通勤」'),
         findsOneWidget,
-        reason: '操作反馈 Snackbar 由壳层统一弹（经 dispatcher 结果）',
+        reason: '操作反馈由壳层统一弹，且需显示具体活动名',
       );
-      // 冲掉 Snackbar 的自动关闭 Timer（防测试收尾 pending timer）。
+      // 冲掉提示的自动关闭 Timer（防测试收尾 pending timer）。
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       store.dispose();

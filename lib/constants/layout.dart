@@ -26,6 +26,49 @@ abstract final class AppLayout {
   /// 统计页右侧内容列最大宽（方案 §5）：外层 PageFrame 仍按 1440 铺设，
   /// 右列单独收敛到 1120 以保证图表/树表行宽可读。
   static const double statsContent = 1120;
+
+  /// 底部全局计时条高度（`GlobalTimerBar._barHeight` 的对外镜像——
+  /// Toast 需要按它算避让距离，组件内部常量无法跨文件引用）。
+  static const double timerBarHeight = 60;
+
+  /// 底部导航（紧凑档 < 840）高度，Material NavigationBar 默认 80。
+  static const double bottomNavHeight = 80;
+
+  /// 轻提示（Toast）锚点：左距（与侧栏内容左内边距对齐）与距底部常驻栏的间隙。
+  static const double toastLeftInset = 16;
+  static const double toastGap = 12;
+}
+
+/// 轻提示（Toast）时长与外观令牌。
+///
+/// 取代此前 Material `SnackBar`（默认 4s、贴底居中、实底 elevation 4）——
+/// 那条横条会压住底部全局计时条，遮挡常驻信息。
+abstract final class AppToastSpec {
+  /// 纯成功提示的停留时长：只够读完一行字。
+  static const Duration shortDuration = Duration(milliseconds: 2000);
+
+  /// 带动作（如「撤销」）或错误提示：需要留出反应时间。
+  static const Duration longDuration = Duration(milliseconds: 3500);
+
+  /// 底色不透明度：略透，能看到背后内容但文字对比度仍达标。
+  static const double backgroundAlpha = 0.92;
+  static const double backgroundAlphaDark = 0.88;
+
+  /// 圆角与投影：比 SnackBar（elevation 4）更轻。
+  static const double radius = 12;
+  static const double elevation = 2;
+
+  /// 内容最大宽度，超出两行省略。
+  ///
+  /// 420 而非 380：切换/停止提示要带活动名（"已切换到「工作 / 项目A」"），
+  /// 380 下常见中长名称就会折行到省略号。
+  static const double maxWidth = 420;
+
+  /// 入场动画时长：短促、不抢注意力。
+  static const Duration enterDuration = Duration(milliseconds: 120);
+
+  /// 入场位移（自下而上 6px），同时作为底部避让的一小块余量。
+  static const double enterOffset = 6;
 }
 
 /// 各页面内容最大宽度（按语义分配，不再全壳统一 1024）。

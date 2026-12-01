@@ -102,10 +102,26 @@ class CommandDispatcher {
           // elapsed（ClockStore）产生巨大偏差。
           at: at ?? _now(),
         );
-        return _fromAppResult(result, successMessage: '已切换到活动');
+        return result.fold(
+          onSuccess: (_) => CommandSuccess<String>(
+            // data 带出目标活动名：页面层据此拼「已切换到「学习」」（本层
+            // 是纯逻辑层，不 import l10n，本地化留给 UI）。
+            data: invocation.args.first,
+            message: CommandMessages.switchedToActivity,
+          ),
+          onFailure: (f) => CommandFailure(f.message),
+        );
       case 'stop':
+        // 停前取运行条目的活动名快照（stop 后该条目不再运行）。
+        final stoppingName = timer.runningEntry?.activityNameSnapshot;
         final result = await timer.stopRunning();
-        return _fromAppResult(result, successMessage: '已停止当前活动');
+        return result.fold(
+          onSuccess: (_) => CommandSuccess<String>(
+            data: stoppingName,
+            message: CommandMessages.stoppedActivity,
+          ),
+          onFailure: (f) => CommandFailure(f.message),
+        );
       case 'tracking_pause':
         // 会话级暂停切换（批次 6 托盘/通知动作的指令化落点）：幂等 toggle，
         // 内存态不影响计时条目与持久化总开关。

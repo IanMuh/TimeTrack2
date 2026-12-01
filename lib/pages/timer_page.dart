@@ -88,22 +88,12 @@ class _TimerPageState extends ConsumerState<TimerPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _dispatch(CommandInvocation invocation) async {
-    final messenger = ScaffoldMessenger.of(context);
     final result = await ref
         .read(commandDispatcherProvider)
         .dispatch(invocation);
     if (!mounted) return;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.fold(
-            onSuccess: (s) => s.message ?? l10n.commandDone,
-            onFailure: (f) => f.reason,
-          ),
-        ),
-      ),
-    );
+    // 与壳层同一载体与文案拼装：轻提示（左下角、短时、半透明）。
+    showCommandResultToast(context, result);
   }
 
   void _switchTo(Activity activity) {

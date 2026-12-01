@@ -89,6 +89,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get commandDone => '已完成';
 
   @override
+  String switchedToActivity(String name) {
+    return '已切换到「$name」';
+  }
+
+  @override
+  String get stoppedCurrentActivity => '已停止当前活动';
+
+  @override
+  String stoppedActivity(String name) {
+    return '已停止「$name」';
+  }
+
+  @override
   String get notStartedRecord => '未开始记录';
 
   @override
