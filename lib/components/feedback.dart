@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import 'app_toast.dart';
 
 /// 全局反馈载体（契约 §5.2 决策规则的"载体"实现；语义分配到壳/页调用方）。
 ///
 /// - 不可逆/二选一决策 → [showAppConfirmationDialog]（对话框）
-/// - 纯通知 → [showAppSnackBar]（浮动、单条、可带动作）
+/// - 纯通知 → [showAppSnackBar]（轻提示 Toast：左下角、短时、半透明）
 /// - 常驻提醒 → [AppBanner]（横幅）
 
-/// 浮动 Snackbar：单条通知，可带动作（如"撤销"）与错误态前缀图标。
+/// 轻提示：单条通知，可带动作（如"撤销"）与错误态。
+///
+/// 实现已从 Material `SnackBar` 换成 [AppToast]（见 `app_toast.dart` 文档）：
+/// SnackBar 只能贴底居中，会压住底部全局计时条的常驻信息。函数名保留以
+/// 避免改动全部调用点，语义等价。
 void showAppSnackBar(
   BuildContext context, {
   required String message,
@@ -16,26 +21,12 @@ void showAppSnackBar(
   VoidCallback? onAction,
   bool isError = false,
 }) {
-  final messenger = ScaffoldMessenger.of(context);
-  messenger.clearSnackBars();
-  messenger.showSnackBar(
-    SnackBar(
-      behavior: SnackBarBehavior.floating,
-      elevation: 4,
-      content: Row(
-        children: [
-          if (isError) ...[
-            // Snackbar 固定深底，错误图标用亮红（red-300）保对比。
-            const Icon(Icons.error_outline, size: 18, color: Color(0xfffca5a5)),
-            const SizedBox(width: 8),
-          ],
-          Expanded(child: Text(message)),
-        ],
-      ),
-      action: actionLabel != null && onAction != null
-          ? SnackBarAction(label: actionLabel, onPressed: onAction)
-          : null,
-    ),
+  AppToast.show(
+    context,
+    message: message,
+    isError: isError,
+    action: actionLabel,
+    onAction: onAction,
   );
 }
 

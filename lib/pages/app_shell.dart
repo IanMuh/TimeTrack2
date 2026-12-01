@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api/platform/android_tracking.dart' show AndroidTrackingBridge;
+import '../components/app_toast.dart';
 import '../components/global_timer_bar.dart';
 import '../components/resizable_split_view.dart';
 import '../constants/layout.dart';
@@ -1104,22 +1105,19 @@ class _AppShellState extends ConsumerState<AppShell>
   // ---------------------------------------------------------------------------
 
   Future<void> _dispatch(CommandInvocation invocation) async {
-    final messenger = ScaffoldMessenger.of(context);
     final result = await ref
         .read(commandDispatcherProvider)
         .dispatch(invocation);
     if (!mounted) return;
     final l10n = AppLocalizations.of(context)!;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.fold(
-            onSuccess: (s) => s.message ?? l10n.commandDone,
-            onFailure: (f) => f.reason,
-          ),
-        ),
+    // 统一走轻提示（左下角、短时、半透明）：SnackBar 会压住底部计时条。
+    AppToast.show(
+      context,
+      message: result.fold(
+        onSuccess: (s) => s.message ?? l10n.commandDone,
+        onFailure: (f) => f.reason,
       ),
+      isError: result is CommandFailure,
     );
   }
 

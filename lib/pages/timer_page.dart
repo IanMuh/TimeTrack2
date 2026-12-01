@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../components/app_toast.dart';
 import '../components/feedback.dart';
 import '../components/page_frame.dart';
 import '../components/state_views.dart';
@@ -88,21 +89,19 @@ class _TimerPageState extends ConsumerState<TimerPage> {
   // ---------------------------------------------------------------------------
 
   Future<void> _dispatch(CommandInvocation invocation) async {
-    final messenger = ScaffoldMessenger.of(context);
     final result = await ref
         .read(commandDispatcherProvider)
         .dispatch(invocation);
     if (!mounted) return;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.fold(
-            onSuccess: (s) => s.message ?? l10n.commandDone,
-            onFailure: (f) => f.reason,
-          ),
-        ),
+    // 与壳层同一载体：轻提示（左下角、短时、半透明），不再用会压住
+    // 底部计时条的 SnackBar。
+    AppToast.show(
+      context,
+      message: result.fold(
+        onSuccess: (s) => s.message ?? l10n.commandDone,
+        onFailure: (f) => f.reason,
       ),
+      isError: result is CommandFailure,
     );
   }
 
