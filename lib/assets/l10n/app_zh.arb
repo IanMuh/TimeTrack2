@@ -26,6 +26,23 @@
   "delete": "删除",
   "ok": "确定",
   "commandDone": "已完成",
+  "switchedToActivity": "已切换到「{name}」",
+  "@switchedToActivity": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stoppedCurrentActivity": "已停止当前活动",
+  "stoppedActivity": "已停止「{name}」",
+  "@stoppedActivity": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "notStartedRecord": "未开始记录",
   "notRecording": "未在记录",
   "timerBarGoToTimer": "回到计时页",

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import '../viewmodels/commands/command_invocation.dart';
 import 'app_toast.dart';
 
 /// 全局反馈载体（契约 §5.2 决策规则的"载体"实现；语义分配到壳/页调用方）。
@@ -28,6 +29,55 @@ void showAppSnackBar(
     action: actionLabel,
     onAction: onAction,
   );
+}
+
+/// 把指令执行结果渲染为用户可见文案并弹出轻提示。
+///
+/// 切换/停止这类操作的成功提示需要**具体活动名**（"已切换到「学习」"），
+/// 而 `CommandDispatcher` 是纯逻辑层（不 import l10n）——它把活动名放在
+/// `CommandSuccess.data` 里，本地化拼装统一在此处完成（铁律 6：文案进 ARB）。
+void showCommandResultToast(BuildContext context, CommandResult result) {
+  final l10n = AppLocalizations.of(context)!;
+  final (message, isError) = result.fold(
+    onSuccess: (s) => (_localizedSuccessMessage(l10n, s), false),
+    onFailure: (f) => (f.reason, true),
+  );
+  AppToast.show(context, message: message, isError: isError);
+}
+
+/// 成功提示的本地化：优先用 `data` 携带的业务对象拼具体文案，否则回退到
+/// 指令自带的通用描述（dispatcher 提供）或全局「已完成」。
+///
+/// 语义分派依赖 `CommandSuccess.message` 的固定标识（dispatcher 侧定义的
+/// 稳定常量，非用户可见文案）——避免用中文字面量匹配（改文案就断）。
+String _localizedSuccessMessage(
+  AppLocalizations l10n,
+  CommandSuccess<dynamic> success,
+) {
+  final name = success.data;
+  final isSemanticId =
+      success.message == CommandMessages.switchedToActivity ||
+      success.message == CommandMessages.stoppedActivity;
+  // 语义标识不可直接展示给用户：缺 data 时回退到不带名字的说法。
+  final generic = (success.message == null ||
+          success.message!.isEmpty ||
+          isSemanticId)
+      ? l10n.commandDone
+      : success.message!;
+  if (name is! String || name.trim().isEmpty) {
+    // 缺活动名时用不带名字的完整说法（"已停止当前活动"），而不是露出内部标识。
+    return switch (success.message) {
+      CommandMessages.switchedToActivity => l10n.commandDone,
+      CommandMessages.stoppedActivity => l10n.stoppedCurrentActivity,
+      _ => generic,
+    };
+  }
+  final normalized = name.trim();
+  return switch (success.message) {
+    CommandMessages.switchedToActivity => l10n.switchedToActivity(normalized),
+    CommandMessages.stoppedActivity => l10n.stoppedActivity(normalized),
+    _ => generic,
+  };
 }
 
 /// 常驻提醒横幅（三类型：info / warning / error），可关闭。

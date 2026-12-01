@@ -3,7 +3,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/components/app_toast.dart';
 import 'package:timetrack2/constants/layout.dart';
+import 'package:timetrack2/components/feedback.dart';
 import 'package:timetrack2/l10n/app_localizations.dart';
+import 'package:timetrack2/viewmodels/commands/command_invocation.dart';
 
 /// 轻提示（Toast）：位置在左下、短时、半透明、单条顶替、销毁即清理。
 ///
@@ -141,6 +143,63 @@ void main() {
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       await tester.pump(AppToastSpec.shortDuration);
       expect(find.text('操作失败'), findsOneWidget, reason: '错误提示停留更久');
+    });
+  });
+
+  group('指令结果文案', () {
+    testWidgets('切换成功显示具体活动名（不是通用「已切换到活动」）', (tester) async {
+      await _pumpHost(tester);
+      final context = tester.element(find.byType(Scaffold));
+      showCommandResultToast(
+        context,
+        const CommandSuccess<String>(
+          data: '学习',
+          message: CommandMessages.switchedToActivity,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已切换到「学习」'), findsOneWidget);
+      expect(find.text('已切换到活动'), findsNothing);
+    });
+
+    testWidgets('停止成功显示具体活动名', (tester) async {
+      await _pumpHost(tester);
+      final context = tester.element(find.byType(Scaffold));
+      showCommandResultToast(
+        context,
+        const CommandSuccess<String>(
+          data: '通勤',
+          message: CommandMessages.stoppedActivity,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已停止「通勤」'), findsOneWidget);
+    });
+
+    testWidgets('data 缺失时回退到通用描述（不出现空引号）', (tester) async {
+      await _pumpHost(tester);
+      final context = tester.element(find.byType(Scaffold));
+      showCommandResultToast(
+        context,
+        const CommandSuccess<String>(
+          message: CommandMessages.stoppedActivity,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已停止当前活动'), findsOneWidget);
+      expect(find.textContaining('cmd:'), findsNothing, reason: '不得露出内部语义标识');
+    });
+
+    testWidgets('失败结果用错误态呈现', (tester) async {
+      await _pumpHost(tester);
+      final context = tester.element(find.byType(Scaffold));
+      showCommandResultToast(
+        context,
+        const CommandFailure('活动不存在：不存在'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('活动不存在：不存在'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
     });
   });
 

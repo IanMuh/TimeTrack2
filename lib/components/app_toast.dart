@@ -243,11 +243,16 @@ class _ToastHostState extends State<_ToastHost>
                             Flexible(
                               child: Text(
                                 widget.message,
-                                maxLines: 1,
+                                // 允许两行：切换/停止提示带活动名（可含分类
+                                // 路径或长名称），单行 380px 会截断成
+                                // 「已切换到「…」。两行仍远短于原 SnackBar
+                                // 的满宽横条，不影响避让效果。
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w500,
+                                  height: 1.3,
                                   color: scheme.onSurface,
                                 ),
                               ),

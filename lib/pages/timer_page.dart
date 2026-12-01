@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../components/app_toast.dart';
 import '../components/feedback.dart';
 import '../components/page_frame.dart';
 import '../components/state_views.dart';
@@ -93,16 +92,8 @@ class _TimerPageState extends ConsumerState<TimerPage> {
         .read(commandDispatcherProvider)
         .dispatch(invocation);
     if (!mounted) return;
-    // 与壳层同一载体：轻提示（左下角、短时、半透明），不再用会压住
-    // 底部计时条的 SnackBar。
-    AppToast.show(
-      context,
-      message: result.fold(
-        onSuccess: (s) => s.message ?? l10n.commandDone,
-        onFailure: (f) => f.reason,
-      ),
-      isError: result is CommandFailure,
-    );
+    // 与壳层同一载体与文案拼装：轻提示（左下角、短时、半透明）。
+    showCommandResultToast(context, result);
   }
 
   void _switchTo(Activity activity) {

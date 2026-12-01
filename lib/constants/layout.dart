@@ -58,8 +58,11 @@ abstract final class AppToastSpec {
   static const double radius = 12;
   static const double elevation = 2;
 
-  /// 内容最大宽度，超出单行省略。
-  static const double maxWidth = 380;
+  /// 内容最大宽度，超出两行省略。
+  ///
+  /// 420 而非 380：切换/停止提示要带活动名（"已切换到「工作 / 项目A」"），
+  /// 380 下常见中长名称就会折行到省略号。
+  static const double maxWidth = 420;
 
   /// 入场动画时长：短促、不抢注意力。
   static const Duration enterDuration = Duration(milliseconds: 120);

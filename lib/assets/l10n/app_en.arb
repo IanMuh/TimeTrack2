@@ -26,6 +26,23 @@
   "delete": "Delete",
   "ok": "OK",
   "commandDone": "Done",
+  "switchedToActivity": "Switched to \"{name}\"",
+  "@switchedToActivity": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stoppedCurrentActivity": "Stopped current activity",
+  "stoppedActivity": "Stopped \"{name}\"",
+  "@stoppedActivity": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "notStartedRecord": "No active session",
   "notRecording": "Not recording",
   "timerBarGoToTimer": "Back to timer",
