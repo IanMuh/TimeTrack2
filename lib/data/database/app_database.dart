@@ -158,6 +158,10 @@ class ProfileSettings extends Table {
   /// 后台自动记录总开关（默认关——用户显式开启）。
   BoolColumn get backgroundTrackingEnabled =>
       boolean().withDefault(const Constant(false))();
+  // ---- schema v5：今日页常驻指标 ----
+  /// 今日页常驻指标配置（JSON 数组 `[{kind, targetId?}]`，见 `PinnedMetric`）。
+  /// 用户显式配置、不随筛选联动；空数组时前端兜底显示「活动数」。
+  TextColumn get pinnedMetrics => text().withDefault(const Constant('[]'))();
   TextColumn get timezone => text()();
   TextColumn get updatedAt => text()();
 
@@ -227,7 +231,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.open() => AppDatabase(driftDatabase(name: 'timetrack'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -327,6 +331,20 @@ class AppDatabase extends _$AppDatabase {
               await customStatement(
                 'ALTER TABLE profile_settings RENAME COLUMN '
                 'use_24_hour_format TO use24_hour_format',
+              );
+            }
+          }
+          // schema v5：今日页常驻指标列。列名含下划线（drift 驼峰拆分规则
+          // 为 pinned_metrics），与手写 DDL 一致；幂等检查防旧库重复升级。
+          if (from < 5) {
+            final hasPinned = await customSelect(
+              "SELECT 1 FROM pragma_table_info('profile_settings') "
+              "WHERE name = 'pinned_metrics'",
+            ).get();
+            if (hasPinned.isEmpty) {
+              await customStatement(
+                "ALTER TABLE profile_settings ADD COLUMN pinned_metrics "
+                "TEXT NOT NULL DEFAULT '[]'",
               );
             }
           }

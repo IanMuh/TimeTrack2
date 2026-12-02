@@ -76,8 +76,9 @@ abstract final class AppContentWidth {
   /// 计时页：活动多列列表 + 焦点区，宽屏可铺开到 1440。
   static const double timer = 1440;
 
-  /// 今日页：头部指标 + 分组列表 + 宽屏右侧时间线预览。
-  static const double today = 1120;
+  /// 今日页：指标卡行 + 「分类选择 / 饼图」分块 + 宽屏右侧时间线预览。
+  /// 与统计页同档 1440——超宽窗下两页等宽；1120 时正文左右各空出上百像素。
+  static const double today = 1440;
 
   /// 统计页：筛选栏 + 图表/聚合区并排。
   static const double stats = 1440;

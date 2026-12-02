@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../components/controls.dart' show AppToggle;
 import '../components/feedback.dart';
 import '../components/page_frame.dart';
+import '../components/share_pie_chart.dart';
 import '../components/state_views.dart';
 import '../components/tnum_text.dart';
 import '../constants/layout.dart';
@@ -624,7 +625,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             final pie = _card(
               scheme,
               l10n.stShareChart,
-              StSharePieChart(slices: _slices(snapshot)),
+              SharePieChart(slices: _slices(snapshot)),
             );
             // 阈值对**图表区可用宽**判定（方案 §5「≥1024 并排」）：不扣除
             // 卡片内边距——1024 是可绘制区宽度的下限，低于它就堆叠。

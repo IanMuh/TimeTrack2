@@ -77,7 +77,7 @@ Finder _pageTitle(Type pageType, String title) =>
 
 Finder _todayMarker() => find.descendant(
   of: find.byType(TodayPage),
-  matching: find.textContaining(RegExp('总时长|今日暂无记录')),
+  matching: find.textContaining(RegExp('活动数|今日暂无记录')),
 );
 
 /// 计时页无固定标题字（焦点卡/快捷区），命中任一稳定标记。

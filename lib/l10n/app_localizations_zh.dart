@@ -1065,10 +1065,52 @@ class AppLocalizationsZh extends AppLocalizations {
   String get categoryManagerNoActivities => '暂无事项';
 
   @override
-  String get todayTotalDuration => '总时长';
+  String get todayMetricActivityCount => '活动数';
 
   @override
-  String get todayFocusDuration => '专注时长';
+  String get todayMetricTotal => '总时长';
+
+  @override
+  String get todayMetricRest => '未分配';
+
+  @override
+  String get todayMetricUnresolved => '已删除';
+
+  @override
+  String get todayMetricCategories => '按分类';
+
+  @override
+  String get todayMetricActivities => '按活动';
+
+  @override
+  String get todayMetricIncludesChildren => '含子分类';
+
+  @override
+  String get todayMetricAdded => '已添加';
+
+  @override
+  String get todayAddMetric => '添加指标';
+
+  @override
+  String get todayAddMetricHint => '配置常驻指标卡：不随左侧筛选变化，始终显示全天数据。';
+
+  @override
+  String get todayActivityCount => '活动数';
+
+  @override
+  String get todayShareChart => '时间占比';
+
+  @override
+  String get todaySelectionTitle => '分类与事项';
+
+  @override
+  String get todaySelectedNone => '未选择任何分类或事项';
+
+  @override
+  String get todayRemove => '移除';
+
+  @override
+  String get todayTotalDuration => '总时长';
 
   @override
   String get todayRestDuration => '休息时长';
@@ -1170,9 +1212,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get todayPickDate => '选择日期';
-
-  @override
-  String get todayClearFilters => '清除筛选';
 
   @override
   String get timerQuickSection => '快捷活动';
