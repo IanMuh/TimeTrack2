@@ -81,17 +81,24 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   }
 
   /// 统一口径（lib/utils/day_metrics.dart，与计时页/统计一致）。
+  ///
+  /// 上界取 [dayStart] 的次日零点：跨夜条目只计当日部分，运行中条目看历史
+  /// 日时不会按"到现在"虚增。
   DayMetrics _metrics(
     List<TimeEntry> entries,
     DateTime now,
     String? unassignedActivityId, {
     DateTime? dayStart,
-  }) => computeDayMetrics(
-    entries,
-    dayStart: dayStart ?? _day,
-    now: now,
-    unassignedActivityId: unassignedActivityId,
-  );
+  }) {
+    final start = dayStart ?? _day;
+    return computeDayMetrics(
+      entries,
+      dayStart: start,
+      dayEnd: DateTime(start.year, start.month, start.day + 1),
+      now: now,
+      unassignedActivityId: unassignedActivityId,
+    );
+  }
 
   /// 变更桥接：分类树/设置是普通服务对象，由 provider 变更计数驱动重建，
   /// build 里 watch 变更计数保证重建，方法体经 read 取当前快照。
