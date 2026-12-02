@@ -55,6 +55,10 @@ Future<void> showEntryEditorDialog(
   Future<bool> Function(String entryId, DateTime at)? onSplit,
   Future<bool> Function(String entryId)? onExtendToNow,
   bool use24 = true,
+  /// 新增态的预填起止（时间线"空闲补记"用——点空隙行直接用空隙区间预填）。
+  /// 仅 [entry] 为 null 时生效；null = 维持"取当前时刻"的默认行为。
+  DateTime? initialStart,
+  DateTime? initialEnd,
 }) {
   return showDialog<void>(
     context: context,
@@ -71,6 +75,8 @@ Future<void> showEntryEditorDialog(
       onSplit: onSplit,
       onExtendToNow: onExtendToNow,
       use24: use24,
+      initialStart: initialStart,
+      initialEnd: initialEnd,
     ),
   );
 }
@@ -89,12 +95,20 @@ class _EntryEditorDialog extends StatefulWidget {
     this.onMerge,
     this.onSplit,
     this.onExtendToNow,
+    this.initialStart,
+    this.initialEnd,
   });
 
   final TimeEntry? entry;
 
   /// 24 小时制（用户偏好，时刻字段显示形态）。
   final bool use24;
+
+  /// 新增态预填起止（时间线"空闲补记"用——点空隙行直接用空隙区间预填）。
+  /// 仅 [entry] 为 null 时生效；null = 维持"取当前时刻"的默认行为。
+  final DateTime? initialStart;
+  final DateTime? initialEnd;
+
   final String? currentActivityId;
   final String currentActivityName;
   final int currentActivityColor;
@@ -121,8 +135,11 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
   @override
   void initState() {
     super.initState();
-    _start = widget.entry?.startAt ?? _roundTo5(DateTime.now());
-    _end = widget.entry?.endAt;
+    _start =
+        widget.entry?.startAt ??
+        widget.initialStart ??
+        _roundTo5(DateTime.now());
+    _end = widget.entry?.endAt ?? widget.initialEnd;
     _keepRunning = widget.entry?.isRunning ?? false;
     _note = TextEditingController(text: widget.entry?.note ?? '');
   }

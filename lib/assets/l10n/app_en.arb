@@ -428,21 +428,28 @@
   "tlViewLogs": "Logs",
   "tlLongest": "Longest",
   "tlAuto": "Auto",
-  "tlMerged": "Merged",
   "tlRunningTag": "Running",
-  "tlContinueNext": "Continues next day",
   "tlFutureBanner": "No records on future dates yet — that is normal; entries will appear here once recorded.",
-  "tlLegendAuto": "Auto",
-  "tlLegendUnassigned": "Unassigned",
-  "tlLegendContinue": "Next-day",
-  "tlZoom": "Zoom",
-  "tlSegments": "Segments/day",
   "tlNow": "Now",
-  "tlAxisTab": "Timeline",
-  "tlStripTab": "Strip",
-  "tlGroupEntries": "entries",
   "tlLogsEmpty": "No action logs yet",
   "tlEntriesCount": "{n} entries",
+  "tlIdleSummary": "Idle",
+  "tlIdleGap": "Idle {duration}",
+  "@tlIdleGap": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "tlIdleFill": "Fill in",
+  "tlDensityCompact": "Compact",
+  "tlDensityProportional": "Proportional",
+  "tlDensity": "Density",
+  "tlCollapseDay": "Collapse",
+  "tlExpandDay": "Expand",
+  "tlCollapseAll": "Collapse all",
+  "tlExpandAll": "Expand all",
   "tlSplitPickTime": "Pick split time",
   "tlNoActivity": "No activity selected",
   "logSwitch": "Switch",

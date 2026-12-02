@@ -73,10 +73,13 @@ class _TimerPageState extends ConsumerState<TimerPage> {
   CategoryStore get _categories => ref.read(categoryStoreProvider);
 
   /// 今日累计（口径：含全部条目含未分配，运行中按当前时刻计）。
+  ///
+  /// 显式传当日 24:00 上界：跨夜/遗留未结束条目只计当日部分，防总时长虚高。
   Duration _todayTotal(DateTime dayStart, DateTime now, String? unassignedId) =>
       computeDayMetrics(
         _todayEntries,
         dayStart: dayStart,
+        dayEnd: DateTime(dayStart.year, dayStart.month, dayStart.day + 1),
         now: now,
         unassignedActivityId: unassignedId,
       ).total;

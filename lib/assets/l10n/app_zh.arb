@@ -428,21 +428,28 @@
   "tlViewLogs": "日志",
   "tlLongest": "最长连续",
   "tlAuto": "自动",
-  "tlMerged": "已合并",
   "tlRunningTag": "进行中",
-  "tlContinueNext": "延续至次日",
   "tlFutureBanner": "未来日期暂无记录——这是正常状态，开始记录后这里会显示条目。",
-  "tlLegendAuto": "自动",
-  "tlLegendUnassigned": "未分配",
-  "tlLegendContinue": "延续次日",
-  "tlZoom": "缩放",
-  "tlSegments": "分段/日",
   "tlNow": "现在",
-  "tlAxisTab": "时间轴",
-  "tlStripTab": "比例条",
-  "tlGroupEntries": "条",
   "tlLogsEmpty": "暂无操作日志",
   "tlEntriesCount": "{n} 条记录",
+  "tlIdleSummary": "空闲",
+  "tlIdleGap": "空闲 {duration}",
+  "@tlIdleGap": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "tlIdleFill": "补记",
+  "tlDensityCompact": "紧凑",
+  "tlDensityProportional": "比例",
+  "tlDensity": "密度",
+  "tlCollapseDay": "折叠",
+  "tlExpandDay": "展开",
+  "tlCollapseAll": "全部折叠",
+  "tlExpandAll": "全部展开",
   "tlSplitPickTime": "选择拆分时刻",
   "tlNoActivity": "未选择活动",
   "logSwitch": "切换",

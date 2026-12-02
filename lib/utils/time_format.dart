@@ -26,6 +26,23 @@ String formatClockOf(DateTime time, {required bool use24}) {
   return formatClock(time.hour, time.minute, use24: use24);
 }
 
+/// 带秒的时刻（`09:05:03` / `09:05:03 AM`）。
+///
+/// 秒级条目（快速连续切换活动产生的 1–2 秒段）若只显示到分钟，起止时刻会
+/// 双双塌成同一分钟（`07:31–07:31`），时间轴上无法分辨先后。**仅在条目
+/// 时长不足 1 分钟时使用**，其余保持分钟粒度以免噪音。
+String formatClockWithSeconds(DateTime time, {required bool use24}) {
+  final ss = time.second.toString().padLeft(2, '0');
+  if (use24) {
+    return '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}:$ss';
+  }
+  final suffix = time.hour < 12 ? 'AM' : 'PM';
+  final h12 = time.hour % 12 == 0 ? 12 : time.hour % 12;
+  return '${h12.toString().padLeft(2, '0')}:'
+      '${time.minute.toString().padLeft(2, '0')}:$ss $suffix';
+}
+
 /// 把 [text] 解析为分钟数（0..1439）；解析失败返回 null。
 ///
 /// 接受 `HH:mm`（24 小时制，TimePicker 返回值由调用方拆分，此函数兜底

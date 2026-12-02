@@ -1294,44 +1294,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tlAuto => 'Auto';
 
   @override
-  String get tlMerged => 'Merged';
-
-  @override
   String get tlRunningTag => 'Running';
-
-  @override
-  String get tlContinueNext => 'Continues next day';
 
   @override
   String get tlFutureBanner =>
       'No records on future dates yet — that is normal; entries will appear here once recorded.';
 
   @override
-  String get tlLegendAuto => 'Auto';
-
-  @override
-  String get tlLegendUnassigned => 'Unassigned';
-
-  @override
-  String get tlLegendContinue => 'Next-day';
-
-  @override
-  String get tlZoom => 'Zoom';
-
-  @override
-  String get tlSegments => 'Segments/day';
-
-  @override
   String get tlNow => 'Now';
-
-  @override
-  String get tlAxisTab => 'Timeline';
-
-  @override
-  String get tlStripTab => 'Strip';
-
-  @override
-  String get tlGroupEntries => 'entries';
 
   @override
   String get tlLogsEmpty => 'No action logs yet';
@@ -1340,6 +1310,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String tlEntriesCount(Object n) {
     return '$n entries';
   }
+
+  @override
+  String get tlIdleSummary => 'Idle';
+
+  @override
+  String tlIdleGap(String duration) {
+    return 'Idle $duration';
+  }
+
+  @override
+  String get tlIdleFill => 'Fill in';
+
+  @override
+  String get tlDensityCompact => 'Compact';
+
+  @override
+  String get tlDensityProportional => 'Proportional';
+
+  @override
+  String get tlDensity => 'Density';
+
+  @override
+  String get tlCollapseDay => 'Collapse';
+
+  @override
+  String get tlExpandDay => 'Expand';
+
+  @override
+  String get tlCollapseAll => 'Collapse all';
+
+  @override
+  String get tlExpandAll => 'Expand all';
 
   @override
   String get tlSplitPickTime => 'Pick split time';
