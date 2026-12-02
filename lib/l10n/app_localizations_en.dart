@@ -1082,10 +1082,53 @@ class AppLocalizationsEn extends AppLocalizations {
   String get categoryManagerNoActivities => 'No activities';
 
   @override
-  String get todayTotalDuration => 'Total time';
+  String get todayMetricActivityCount => 'Activities';
 
   @override
-  String get todayFocusDuration => 'Focus';
+  String get todayMetricTotal => 'Total time';
+
+  @override
+  String get todayMetricRest => 'Unassigned';
+
+  @override
+  String get todayMetricUnresolved => 'Deleted';
+
+  @override
+  String get todayMetricCategories => 'By category';
+
+  @override
+  String get todayMetricActivities => 'By activity';
+
+  @override
+  String get todayMetricIncludesChildren => 'Includes subcategories';
+
+  @override
+  String get todayMetricAdded => 'Added';
+
+  @override
+  String get todayAddMetric => 'Add metric';
+
+  @override
+  String get todayAddMetricHint =>
+      'Pinned metric cards do not follow the left filter; they always show whole-day data.';
+
+  @override
+  String get todayActivityCount => 'Activities';
+
+  @override
+  String get todayShareChart => 'Time share';
+
+  @override
+  String get todaySelectionTitle => 'Categories & activities';
+
+  @override
+  String get todaySelectedNone => 'No categories or activities selected';
+
+  @override
+  String get todayRemove => 'Remove';
+
+  @override
+  String get todayTotalDuration => 'Total time';
 
   @override
   String get todayRestDuration => 'Rest';
@@ -1188,9 +1231,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get todayPickDate => 'Pick a date';
-
-  @override
-  String get todayClearFilters => 'Clear filters';
 
   @override
   String get timerQuickSection => 'Quick activities';

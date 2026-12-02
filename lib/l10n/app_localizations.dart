@@ -2114,17 +2114,101 @@ abstract class AppLocalizations {
   /// **'暂无事项'**
   String get categoryManagerNoActivities;
 
+  /// No description provided for @todayMetricActivityCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'活动数'**
+  String get todayMetricActivityCount;
+
+  /// No description provided for @todayMetricTotal.
+  ///
+  /// In zh, this message translates to:
+  /// **'总时长'**
+  String get todayMetricTotal;
+
+  /// No description provided for @todayMetricRest.
+  ///
+  /// In zh, this message translates to:
+  /// **'未分配'**
+  String get todayMetricRest;
+
+  /// No description provided for @todayMetricUnresolved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除'**
+  String get todayMetricUnresolved;
+
+  /// No description provided for @todayMetricCategories.
+  ///
+  /// In zh, this message translates to:
+  /// **'按分类'**
+  String get todayMetricCategories;
+
+  /// No description provided for @todayMetricActivities.
+  ///
+  /// In zh, this message translates to:
+  /// **'按活动'**
+  String get todayMetricActivities;
+
+  /// No description provided for @todayMetricIncludesChildren.
+  ///
+  /// In zh, this message translates to:
+  /// **'含子分类'**
+  String get todayMetricIncludesChildren;
+
+  /// No description provided for @todayMetricAdded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已添加'**
+  String get todayMetricAdded;
+
+  /// No description provided for @todayAddMetric.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加指标'**
+  String get todayAddMetric;
+
+  /// No description provided for @todayAddMetricHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'配置常驻指标卡：不随左侧筛选变化，始终显示全天数据。'**
+  String get todayAddMetricHint;
+
+  /// No description provided for @todayActivityCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'活动数'**
+  String get todayActivityCount;
+
+  /// No description provided for @todayShareChart.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间占比'**
+  String get todayShareChart;
+
+  /// No description provided for @todaySelectionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'分类与事项'**
+  String get todaySelectionTitle;
+
+  /// No description provided for @todaySelectedNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'未选择任何分类或事项'**
+  String get todaySelectedNone;
+
+  /// No description provided for @todayRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除'**
+  String get todayRemove;
+
   /// No description provided for @todayTotalDuration.
   ///
   /// In zh, this message translates to:
   /// **'总时长'**
   String get todayTotalDuration;
-
-  /// No description provided for @todayFocusDuration.
-  ///
-  /// In zh, this message translates to:
-  /// **'专注时长'**
-  String get todayFocusDuration;
 
   /// No description provided for @todayRestDuration.
   ///
@@ -2323,12 +2407,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'选择日期'**
   String get todayPickDate;
-
-  /// No description provided for @todayClearFilters.
-  ///
-  /// In zh, this message translates to:
-  /// **'清除筛选'**
-  String get todayClearFilters;
 
   /// No description provided for @timerQuickSection.
   ///

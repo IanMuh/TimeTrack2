@@ -2436,6 +2436,18 @@ class $ProfileSettingsTable extends ProfileSettings
         ),
         defaultValue: const Constant(false),
       );
+  static const VerificationMeta _pinnedMetricsMeta = const VerificationMeta(
+    'pinnedMetrics',
+  );
+  @override
+  late final GeneratedColumn<String> pinnedMetrics = GeneratedColumn<String>(
+    'pinned_metrics',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
   static const VerificationMeta _timezoneMeta = const VerificationMeta(
     'timezone',
   );
@@ -2473,6 +2485,7 @@ class $ProfileSettingsTable extends ProfileSettings
     defaultRecordMinutes,
     quickReminderEnabled,
     backgroundTrackingEnabled,
+    pinnedMetrics,
     timezone,
     updatedAt,
   ];
@@ -2593,6 +2606,15 @@ class $ProfileSettingsTable extends ProfileSettings
         ),
       );
     }
+    if (data.containsKey('pinned_metrics')) {
+      context.handle(
+        _pinnedMetricsMeta,
+        pinnedMetrics.isAcceptableOrUnknown(
+          data['pinned_metrics']!,
+          _pinnedMetricsMeta,
+        ),
+      );
+    }
     if (data.containsKey('timezone')) {
       context.handle(
         _timezoneMeta,
@@ -2670,6 +2692,10 @@ class $ProfileSettingsTable extends ProfileSettings
         DriftSqlType.bool,
         data['${effectivePrefix}background_tracking_enabled'],
       )!,
+      pinnedMetrics: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pinned_metrics'],
+      )!,
       timezone: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}timezone'],
@@ -2714,6 +2740,10 @@ class ProfileSettingsRow extends DataClass
 
   /// 后台自动记录总开关（默认关——用户显式开启）。
   final bool backgroundTrackingEnabled;
+
+  /// 今日页常驻指标配置（JSON 数组 `[{kind, targetId?}]`，见 `PinnedMetric`）。
+  /// 用户显式配置、不随筛选联动；空数组时前端兜底显示「活动数」。
+  final String pinnedMetrics;
   final String timezone;
   final String updatedAt;
   const ProfileSettingsRow({
@@ -2730,6 +2760,7 @@ class ProfileSettingsRow extends DataClass
     required this.defaultRecordMinutes,
     required this.quickReminderEnabled,
     required this.backgroundTrackingEnabled,
+    required this.pinnedMetrics,
     required this.timezone,
     required this.updatedAt,
   });
@@ -2757,6 +2788,7 @@ class ProfileSettingsRow extends DataClass
     map['background_tracking_enabled'] = Variable<bool>(
       backgroundTrackingEnabled,
     );
+    map['pinned_metrics'] = Variable<String>(pinnedMetrics);
     map['timezone'] = Variable<String>(timezone);
     map['updated_at'] = Variable<String>(updatedAt);
     return map;
@@ -2779,6 +2811,7 @@ class ProfileSettingsRow extends DataClass
       defaultRecordMinutes: Value(defaultRecordMinutes),
       quickReminderEnabled: Value(quickReminderEnabled),
       backgroundTrackingEnabled: Value(backgroundTrackingEnabled),
+      pinnedMetrics: Value(pinnedMetrics),
       timezone: Value(timezone),
       updatedAt: Value(updatedAt),
     );
@@ -2815,6 +2848,7 @@ class ProfileSettingsRow extends DataClass
       backgroundTrackingEnabled: serializer.fromJson<bool>(
         json['backgroundTrackingEnabled'],
       ),
+      pinnedMetrics: serializer.fromJson<String>(json['pinnedMetrics']),
       timezone: serializer.fromJson<String>(json['timezone']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
     );
@@ -2844,6 +2878,7 @@ class ProfileSettingsRow extends DataClass
       'backgroundTrackingEnabled': serializer.toJson<bool>(
         backgroundTrackingEnabled,
       ),
+      'pinnedMetrics': serializer.toJson<String>(pinnedMetrics),
       'timezone': serializer.toJson<String>(timezone),
       'updatedAt': serializer.toJson<String>(updatedAt),
     };
@@ -2863,6 +2898,7 @@ class ProfileSettingsRow extends DataClass
     int? defaultRecordMinutes,
     bool? quickReminderEnabled,
     bool? backgroundTrackingEnabled,
+    String? pinnedMetrics,
     String? timezone,
     String? updatedAt,
   }) => ProfileSettingsRow(
@@ -2883,6 +2919,7 @@ class ProfileSettingsRow extends DataClass
     quickReminderEnabled: quickReminderEnabled ?? this.quickReminderEnabled,
     backgroundTrackingEnabled:
         backgroundTrackingEnabled ?? this.backgroundTrackingEnabled,
+    pinnedMetrics: pinnedMetrics ?? this.pinnedMetrics,
     timezone: timezone ?? this.timezone,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -2921,6 +2958,9 @@ class ProfileSettingsRow extends DataClass
       backgroundTrackingEnabled: data.backgroundTrackingEnabled.present
           ? data.backgroundTrackingEnabled.value
           : this.backgroundTrackingEnabled,
+      pinnedMetrics: data.pinnedMetrics.present
+          ? data.pinnedMetrics.value
+          : this.pinnedMetrics,
       timezone: data.timezone.present ? data.timezone.value : this.timezone,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -2944,6 +2984,7 @@ class ProfileSettingsRow extends DataClass
           ..write('defaultRecordMinutes: $defaultRecordMinutes, ')
           ..write('quickReminderEnabled: $quickReminderEnabled, ')
           ..write('backgroundTrackingEnabled: $backgroundTrackingEnabled, ')
+          ..write('pinnedMetrics: $pinnedMetrics, ')
           ..write('timezone: $timezone, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -2965,6 +3006,7 @@ class ProfileSettingsRow extends DataClass
     defaultRecordMinutes,
     quickReminderEnabled,
     backgroundTrackingEnabled,
+    pinnedMetrics,
     timezone,
     updatedAt,
   );
@@ -2986,6 +3028,7 @@ class ProfileSettingsRow extends DataClass
           other.defaultRecordMinutes == this.defaultRecordMinutes &&
           other.quickReminderEnabled == this.quickReminderEnabled &&
           other.backgroundTrackingEnabled == this.backgroundTrackingEnabled &&
+          other.pinnedMetrics == this.pinnedMetrics &&
           other.timezone == this.timezone &&
           other.updatedAt == this.updatedAt);
 }
@@ -3004,6 +3047,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
   final Value<int> defaultRecordMinutes;
   final Value<bool> quickReminderEnabled;
   final Value<bool> backgroundTrackingEnabled;
+  final Value<String> pinnedMetrics;
   final Value<String> timezone;
   final Value<String> updatedAt;
   const ProfileSettingsCompanion({
@@ -3020,6 +3064,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
     this.defaultRecordMinutes = const Value.absent(),
     this.quickReminderEnabled = const Value.absent(),
     this.backgroundTrackingEnabled = const Value.absent(),
+    this.pinnedMetrics = const Value.absent(),
     this.timezone = const Value.absent(),
     this.updatedAt = const Value.absent(),
   });
@@ -3037,6 +3082,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
     this.defaultRecordMinutes = const Value.absent(),
     this.quickReminderEnabled = const Value.absent(),
     this.backgroundTrackingEnabled = const Value.absent(),
+    this.pinnedMetrics = const Value.absent(),
     required String timezone,
     required String updatedAt,
   }) : timezone = Value(timezone),
@@ -3055,6 +3101,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
     Expression<int>? defaultRecordMinutes,
     Expression<bool>? quickReminderEnabled,
     Expression<bool>? backgroundTrackingEnabled,
+    Expression<String>? pinnedMetrics,
     Expression<String>? timezone,
     Expression<String>? updatedAt,
   }) {
@@ -3078,6 +3125,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
         'quick_reminder_enabled': quickReminderEnabled,
       if (backgroundTrackingEnabled != null)
         'background_tracking_enabled': backgroundTrackingEnabled,
+      if (pinnedMetrics != null) 'pinned_metrics': pinnedMetrics,
       if (timezone != null) 'timezone': timezone,
       if (updatedAt != null) 'updated_at': updatedAt,
     });
@@ -3097,6 +3145,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
     Value<int>? defaultRecordMinutes,
     Value<bool>? quickReminderEnabled,
     Value<bool>? backgroundTrackingEnabled,
+    Value<String>? pinnedMetrics,
     Value<String>? timezone,
     Value<String>? updatedAt,
   }) {
@@ -3118,6 +3167,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
       quickReminderEnabled: quickReminderEnabled ?? this.quickReminderEnabled,
       backgroundTrackingEnabled:
           backgroundTrackingEnabled ?? this.backgroundTrackingEnabled,
+      pinnedMetrics: pinnedMetrics ?? this.pinnedMetrics,
       timezone: timezone ?? this.timezone,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -3175,6 +3225,9 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
         backgroundTrackingEnabled.value,
       );
     }
+    if (pinnedMetrics.present) {
+      map['pinned_metrics'] = Variable<String>(pinnedMetrics.value);
+    }
     if (timezone.present) {
       map['timezone'] = Variable<String>(timezone.value);
     }
@@ -3202,6 +3255,7 @@ class ProfileSettingsCompanion extends UpdateCompanion<ProfileSettingsRow> {
           ..write('defaultRecordMinutes: $defaultRecordMinutes, ')
           ..write('quickReminderEnabled: $quickReminderEnabled, ')
           ..write('backgroundTrackingEnabled: $backgroundTrackingEnabled, ')
+          ..write('pinnedMetrics: $pinnedMetrics, ')
           ..write('timezone: $timezone, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -7090,6 +7144,7 @@ typedef $$ProfileSettingsTableCreateCompanionBuilder =
       Value<int> defaultRecordMinutes,
       Value<bool> quickReminderEnabled,
       Value<bool> backgroundTrackingEnabled,
+      Value<String> pinnedMetrics,
       required String timezone,
       required String updatedAt,
     });
@@ -7108,6 +7163,7 @@ typedef $$ProfileSettingsTableUpdateCompanionBuilder =
       Value<int> defaultRecordMinutes,
       Value<bool> quickReminderEnabled,
       Value<bool> backgroundTrackingEnabled,
+      Value<String> pinnedMetrics,
       Value<String> timezone,
       Value<String> updatedAt,
     });
@@ -7183,6 +7239,11 @@ class $$ProfileSettingsTableFilterComposer
 
   ColumnFilters<bool> get backgroundTrackingEnabled => $composableBuilder(
     column: $table.backgroundTrackingEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pinnedMetrics => $composableBuilder(
+    column: $table.pinnedMetrics,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7271,6 +7332,11 @@ class $$ProfileSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get pinnedMetrics => $composableBuilder(
+    column: $table.pinnedMetrics,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get timezone => $composableBuilder(
     column: $table.timezone,
     builder: (column) => ColumnOrderings(column),
@@ -7350,6 +7416,11 @@ class $$ProfileSettingsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get pinnedMetrics => $composableBuilder(
+    column: $table.pinnedMetrics,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get timezone =>
       $composableBuilder(column: $table.timezone, builder: (column) => column);
 
@@ -7407,6 +7478,7 @@ class $$ProfileSettingsTableTableManager
                 Value<int> defaultRecordMinutes = const Value.absent(),
                 Value<bool> quickReminderEnabled = const Value.absent(),
                 Value<bool> backgroundTrackingEnabled = const Value.absent(),
+                Value<String> pinnedMetrics = const Value.absent(),
                 Value<String> timezone = const Value.absent(),
                 Value<String> updatedAt = const Value.absent(),
               }) => ProfileSettingsCompanion(
@@ -7423,6 +7495,7 @@ class $$ProfileSettingsTableTableManager
                 defaultRecordMinutes: defaultRecordMinutes,
                 quickReminderEnabled: quickReminderEnabled,
                 backgroundTrackingEnabled: backgroundTrackingEnabled,
+                pinnedMetrics: pinnedMetrics,
                 timezone: timezone,
                 updatedAt: updatedAt,
               ),
@@ -7441,6 +7514,7 @@ class $$ProfileSettingsTableTableManager
                 Value<int> defaultRecordMinutes = const Value.absent(),
                 Value<bool> quickReminderEnabled = const Value.absent(),
                 Value<bool> backgroundTrackingEnabled = const Value.absent(),
+                Value<String> pinnedMetrics = const Value.absent(),
                 required String timezone,
                 required String updatedAt,
               }) => ProfileSettingsCompanion.insert(
@@ -7457,6 +7531,7 @@ class $$ProfileSettingsTableTableManager
                 defaultRecordMinutes: defaultRecordMinutes,
                 quickReminderEnabled: quickReminderEnabled,
                 backgroundTrackingEnabled: backgroundTrackingEnabled,
+                pinnedMetrics: pinnedMetrics,
                 timezone: timezone,
                 updatedAt: updatedAt,
               ),

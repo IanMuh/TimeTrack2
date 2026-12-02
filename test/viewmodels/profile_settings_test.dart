@@ -91,4 +91,94 @@ void main() {
       expect(disabled.id, rule.id, reason: '启停是字段级变更不改 id');
     });
   });
+
+  group('常驻指标 pinnedMetrics（schema v5）', () {
+    test('默认值 = 只含活动数一项', () {
+      expect(
+        ProfileSettings.defaultPinnedMetrics,
+        [const PinnedMetric(MetricKind.activityCount)],
+      );
+    });
+
+    test('PinnedMetric JSON 往返（含 targetId）', () {
+      const metrics = [
+        PinnedMetric(MetricKind.activityCount),
+        PinnedMetric(MetricKind.categoryDuration, targetId: 'c1'),
+        PinnedMetric(MetricKind.activityDuration, targetId: 'a1'),
+      ];
+      final encoded = PinnedMetric.encodeList(metrics);
+      expect(PinnedMetric.decodeList(encoded), metrics);
+    });
+
+    test('key 区分同类不同目标', () {
+      const a = PinnedMetric(MetricKind.categoryDuration, targetId: 'c1');
+      const b = PinnedMetric(MetricKind.categoryDuration, targetId: 'c2');
+      expect(a.key, isNot(b.key));
+      expect(a == b, isFalse);
+    });
+
+    test('脏数据逐项跳过：未知 kind / 缺 targetId / 非 JSON / 重复键', () {
+      expect(PinnedMetric.decodeList('not json'), isEmpty);
+      expect(PinnedMetric.decodeList('{"a":1}'), isEmpty);
+      expect(PinnedMetric.decodeList(null), isEmpty);
+      expect(PinnedMetric.decodeList('[]'), isEmpty);
+
+      final mixed = PinnedMetric.decodeList(
+        '[{"kind":"unknown"},'
+        '{"kind":"category_duration"},'
+        '{"kind":"activity_count"},'
+        '{"kind":"activity_count"}]',
+      );
+      // 只剩一条 activity_count（未知 kind 丢弃、缺 targetId 丢弃、重复去重）。
+      expect(mixed, [const PinnedMetric(MetricKind.activityCount)]);
+    });
+
+    test('toMap/fromMap 往返；缺键回退空列表（不套默认值）', () {
+      final settings = ProfileSettings.defaults().copyWith(
+        pinnedMetrics: const [
+          PinnedMetric(MetricKind.totalDuration),
+          PinnedMetric(MetricKind.categoryDuration, targetId: 'c1'),
+        ],
+        updatedAt: DateTime.utc(2026, 12, 1),
+      );
+      final restored = ProfileSettings.fromMap(settings.toMap());
+      expect(restored.pinnedMetrics, settings.pinnedMetrics);
+
+      // 旧版本互通文件缺该键：视为「用户还没配过」，由前端兜底，而非硬塞默认。
+      final legacy = Map<String, Object?>.from(settings.toMap())
+        ..remove('pinned_metrics');
+      expect(ProfileSettings.fromMap(legacy).pinnedMetrics, isEmpty);
+    });
+
+    test('copyWith 复制为不可变列表 + 受上限截断', () {
+      final many = List.generate(
+        ProfileSettings.maxPinnedMetrics + 5,
+        (i) => PinnedMetric(
+          MetricKind.categoryDuration,
+          targetId: 'c$i',
+        ),
+      );
+      final settings = ProfileSettings.defaults().copyWith(
+        pinnedMetrics: many,
+      );
+      expect(settings.pinnedMetrics, hasLength(ProfileSettings.maxPinnedMetrics));
+      expect(
+        () => settings.pinnedMetrics.add(
+          const PinnedMetric(MetricKind.activityCount),
+        ),
+        throwsUnsupportedError,
+      );
+    });
+
+    test('== 逐项比较列表内容（不同实例同内容视为相等）', () {
+      final a = ProfileSettings.defaults().copyWith(
+        pinnedMetrics: const [
+          PinnedMetric(MetricKind.activityDuration, targetId: 'a1'),
+        ],
+      );
+      final b = a.copyWith();
+      expect(a.pinnedMetrics, isNot(same(b.pinnedMetrics)));
+      expect(a, b, reason: '内容相同即相等（updatedAt 相同）');
+    });
+  });
 }

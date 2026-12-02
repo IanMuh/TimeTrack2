@@ -175,6 +175,8 @@ mixin RepositoryMappings {
       defaultRecordMinutes: row.defaultRecordMinutes,
       quickReminderEnabled: row.quickReminderEnabled,
       backgroundTrackingEnabled: row.backgroundTrackingEnabled,
+      // 逐项容错解析：损坏的 JSON/未知 kind 只丢弃该项，不阻塞设置读取。
+      pinnedMetrics: PinnedMetric.decodeList(row.pinnedMetrics),
       timezone: timezone,
       updatedAt: readUtc(row.updatedAt),
     );
@@ -196,6 +198,7 @@ mixin RepositoryMappings {
       defaultRecordMinutes: Value(settings.defaultRecordMinutes),
       quickReminderEnabled: Value(settings.quickReminderEnabled),
       backgroundTrackingEnabled: Value(settings.backgroundTrackingEnabled),
+      pinnedMetrics: Value(PinnedMetric.encodeList(settings.pinnedMetrics)),
       timezone: Value(settings.timezone),
       updatedAt: Value(utcString(settings.updatedAt)),
     );

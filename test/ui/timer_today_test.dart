@@ -4,10 +4,13 @@ import 'package:timetrack2/api/supabase/sync_backend.dart';
 import 'package:timetrack2/app.dart';
 
 import '../support/provider_harness.dart';
-import 'package:timetrack2/components/controls.dart' show AppChip;
+import 'package:timetrack2/components/tnum_text.dart';
+import 'package:timetrack2/components/controls.dart' show AppCheckbox, AppChip;
 import 'package:timetrack2/pages/timer_page.dart';
+import 'package:timetrack2/pages/today_page.dart';
 import 'package:timetrack2/utils/result.dart';
 import 'package:timetrack2/viewmodels/commands/command_invocation.dart';
+import 'package:timetrack2/viewmodels/profile_settings.dart';
 
 /// 计时页 / 今日页集成测试（内存库 + fake 后端 + 指令通道驱动真实数据）。
 ///
@@ -688,7 +691,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('今日页：补记条目后 4 指标正确；宽屏预览可见', (tester) async {
+  testWidgets('今日页：活动数指标 + 饼图 + 宽屏预览', (tester) async {
     final store = await _createStore();
     // 经指令通道补记：学习 09:00–10:00。
     await store.dispatcher.dispatch(
@@ -702,15 +705,49 @@ void main() {
     // 切到今日页。
     await tester.tap(find.byIcon(Icons.calendar_today_outlined));
     await tester.pumpAndSettle();
-    // 4 指标标签 + 汇总值。
-    expect(find.text('总时长'), findsOneWidget);
-    expect(find.text('会话数'), findsOneWidget);
-    expect(find.text('专注时长'), findsOneWidget);
-    expect(find.text('休息时长'), findsOneWidget);
-    expect(find.text('01:00:00'), findsWidgets, reason: '总时长 1 小时');
-    // 宽屏时间线预览可见。
+    // 指标区：活动数（1 个活动）+ 未分配一张已选卡（学习无分类）。
+    expect(find.text('活动数'), findsOneWidget);
+    expect(find.text('分类与事项'), findsOneWidget);
+    expect(find.text('时间占比'), findsOneWidget);
+    // 旧 4 指标已下线。
+    expect(find.text('总时长'), findsNothing);
+    expect(find.text('会话数'), findsNothing);
+    expect(find.text('专注时长'), findsNothing);
+    expect(find.text('休息时长'), findsNothing);
+    // 饼图卡内到时间线预览的整页装配未报错。
+    expect(tester.takeException(), isNull);
+    // 宽屏时间线列表可见（完整列表，不再有跳转按钮）。
     expect(find.text('时间线预览'), findsOneWidget);
-    expect(find.text('查看完整时间线'), findsOneWidget);
+    expect(find.text('查看完整时间线'), findsNothing, reason: '右侧已是完整列表');
+    store.dispose();
+  });
+
+  testWidgets('今日页：同一活动多条记录 → 活动数为 1', (tester) async {
+    final store = await _createStore();
+    for (final range in [
+      ('08:00', '09:00'),
+      ('10:00', '10:30'),
+      ('11:00', '11:20'),
+    ]) {
+      await store.dispatcher.dispatch(
+        CommandInvocation(
+          name: 'add',
+          args: const ['学习'],
+          options: {'start': range.$1, 'end': range.$2},
+        ),
+      );
+    }
+    await _pumpApp(tester, store);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+    // 3 条记录、1 个活动：活动数是去重计数而非条目数。
+    final countCard = tester.widget<TnumText>(
+      find.descendant(
+        of: find.byType(TodayPage),
+        matching: find.byType(TnumText),
+      ).first,
+    );
+    expect(countCard.text, '1', reason: '3 条记录同属"学习"，活动数应为 1');
     store.dispose();
   });
 
@@ -743,7 +780,110 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('今日页：分类筛选联动未分类组', (tester) async {
+  testWidgets('今日页：清空选择 → 饼图空态；勾选子活动 → 独立成片', (tester) async {
+    final store = await _createStore();
+    final cat = await store.category.createCategory(
+      name: '工作',
+      color: 0xff6366f1,
+      parentId: null,
+    );
+    expect(cat.isSuccess, isTrue);
+    final categoryId = cat.requireValue().id;
+    final activities = (await store.activities.activities()).requireValue();
+    final study = activities.firstWhere((a) => a.name == '学习');
+    await store.category.setActivityCategories(
+      activityId: study.id,
+      primaryCategoryId: categoryId,
+    );
+    for (final range in [
+      ('08:00', '09:00'),
+      ('10:00', '11:00'),
+    ]) {
+      await store.dispatcher.dispatch(
+        CommandInvocation(
+          name: 'add',
+          args: const ['学习'],
+          options: {'start': range.$1, 'end': range.$2},
+        ),
+      );
+    }
+    await _pumpApp(tester, store);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+
+    // 清空：全部已选卡消失、饼图与右侧列表都进空态（两处各一条同文案）。
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('未选择任何分类或事项'), findsWidgets);
+
+    // 先勾子活动、再勾掉根分类 → 该活动仍独立成片（不随父分类一起消失）。
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    // 只在今日页内找（壳层 IndexedStack 保活其余页面，别页也可能有复选框）。
+    final treeRows = find.descendant(
+      of: find.byType(TodayPage),
+      matching: find.byType(AppCheckbox),
+    );
+    expect(treeRows, findsAtLeastNWidgets(2));
+    // 行序：第一个 = 根分类「工作」，第二个 = 其下活动「学习」。
+    await tester.tap(treeRows.at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(treeRows.first);
+    await tester.pumpAndSettle();
+    // 根分类取消但活动仍选中：饼图非空、活动数仍是 1。
+    expect(find.text('未选择任何分类或事项'), findsNothing);
+    expect(find.text('学习'), findsWidgets);    store.dispose();
+  });
+
+  testWidgets('今日页：常驻指标不随分类筛选变化', (tester) async {
+    final store = await _createStore();
+    final cat = await store.category.createCategory(
+      name: '工作',
+      color: 0xff6366f1,
+      parentId: null,
+    );
+    final categoryId = cat.requireValue().id;
+    final activities = (await store.activities.activities()).requireValue();
+    final study = activities.firstWhere((a) => a.name == '学习');
+    await store.category.setActivityCategories(
+      activityId: study.id,
+      primaryCategoryId: categoryId,
+    );
+    await store.dispatcher.dispatch(
+      CommandInvocation(
+        name: 'add',
+        args: const ['学习'],
+        options: const {'start': '09:00', 'end': '10:00'},
+      ),
+    );
+    // 配置两项常驻指标：总时长 + 该分类时长。
+    final settings = store.settings.current!;
+    await store.settings.save(
+      settings.copyWith(
+        pinnedMetrics: [
+          const PinnedMetric(MetricKind.totalDuration),
+          PinnedMetric(MetricKind.categoryDuration, targetId: categoryId),
+        ],
+      ),
+    );
+    await _pumpApp(tester, store);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+
+    expect(find.text('总时长'), findsOneWidget);
+    expect(find.text('工作'), findsWidgets);
+    expect(find.text('01:00:00'), findsWidgets, reason: '总时长 1 小时');
+
+    // 清空左侧分类选择：饼图空态，但常驻指标数值不变。
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('未选择任何分类或事项'), findsWidgets);
+    expect(find.text('总时长'), findsOneWidget, reason: '常驻指标不随筛选消失');
+    expect(find.text('01:00:00'), findsWidgets, reason: '常驻指标数值不随筛选变化');
+    store.dispose();
+  });
+
+  testWidgets('今日页：添加指标 → 写库并出现新卡', (tester) async {
     final store = await _createStore();
     await store.dispatcher.dispatch(
       CommandInvocation(
@@ -755,15 +895,20 @@ void main() {
     await _pumpApp(tester, store);
     await tester.tap(find.byIcon(Icons.calendar_today_outlined));
     await tester.pumpAndSettle();
-    // 未分类筛选 chip：学习无分类 → 命中"未分类"时仍在；先清空全部再选未分类。
-    await tester.tap(find.text('清除筛选'));
-    await tester.pump();
-    // 未分配筛选 chip 翻转为选中态（学习无分类归属该组）。
-    final chip = tester.widget<AppChip>(find.byType(AppChip).last);
-    expect(chip.selected, isFalse);
-    await tester.tap(find.byType(AppChip).last);
-    await tester.pump();
-    expect(tester.widget<AppChip>(find.byType(AppChip).last).selected, isTrue);
+
+    // 点「＋ 添加指标」→ 弹层 → 选「总时长」。
+    await tester.tap(find.text('添加指标'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('总时长'));
+    await tester.pumpAndSettle();
+
+    // 写库后新卡常驻。
+    final saved = store.settings.current!.pinnedMetrics;
+    expect(
+      saved.any((m) => m.kind == MetricKind.totalDuration),
+      isTrue,
+      reason: '添加的指标应写入设置',
+    );
     store.dispose();
   });
 }

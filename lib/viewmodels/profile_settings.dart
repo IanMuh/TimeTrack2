@@ -1,4 +1,120 @@
+import 'dart:convert';
+
 import '../utils/model_utils.dart';
+
+/// 今日页常驻指标种类（用户显式配置，不随左侧筛选联动）。
+///
+/// 存储值为小写英文；`categoryDuration`/`activityDuration` 需配合
+/// [PinnedMetric.targetId] 指向具体分类/活动。
+enum MetricKind {
+  /// 当日出现过的活动数（去重）。
+  activityCount('activity_count'),
+
+  /// 当日总时长（含未分配）。
+  totalDuration('total_duration'),
+
+  /// 当日未分配（无主分类）时长。
+  restDuration('rest_duration'),
+
+  /// 指定分类（含其子孙分类）下全部活动的时长。
+  categoryDuration('category_duration'),
+
+  /// 指定活动的时长。
+  activityDuration('activity_duration');
+
+  const MetricKind(this.storageValue);
+
+  final String storageValue;
+
+  /// 是否需要 [PinnedMetric.targetId]（分类/活动 id）。
+  bool get needsTarget =>
+      this == MetricKind.categoryDuration ||
+      this == MetricKind.activityDuration;
+
+  static MetricKind? fromStorageValue(Object? value) {
+    final text = value is String ? value : null;
+    for (final kind in values) {
+      if (kind.storageValue == text) return kind;
+    }
+    return null; // 未知种类 = 脏数据，由调用方丢弃该项
+  }
+}
+
+/// 一条常驻指标配置（今日页顶部指标卡的数据源）。
+///
+/// 与「左侧分类选择」完全解耦：用户配置什么就常驻显示什么，勾选树里的
+/// 分类不会让指标卡增减（用户 2026-12-01 明确要求）。
+class PinnedMetric {
+  const PinnedMetric(this.kind, {this.targetId});
+
+  final MetricKind kind;
+
+  /// `categoryDuration`/`activityDuration` 指向的分类/活动 id；其余为 null。
+  ///
+  /// ⚠️ 该 id 是**本机库内的 UUID**：跨设备同步后在目标设备可能不存在，
+  /// 此时卡片显示占位而非静默消失（见今日页 `_MetricValue.resolved`）。
+  final String? targetId;
+
+  /// 稳定键：同类但不同目标的指标可共存（如两个分类各一张卡）。
+  String get key =>
+      targetId == null ? kind.storageValue : '${kind.storageValue}:$targetId';
+
+  Map<String, Object?> toJson() => {
+        'kind': kind.storageValue,
+        if (targetId != null) 'targetId': targetId,
+      };
+
+  /// 解析单条；脏数据（未知 kind / 需要目标却缺 targetId）返回 null。
+  static PinnedMetric? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final kind = MetricKind.fromStorageValue(value['kind']);
+    if (kind == null) return null;
+    final target = value['targetId'];
+    final targetId = target is String && target.trim().isNotEmpty
+        ? target.trim()
+        : null;
+    if (kind.needsTarget && targetId == null) return null;
+    return PinnedMetric(kind, targetId: targetId);
+  }
+
+  /// 列表 → JSON 字符串（库内单列存储）。
+  static String encodeList(List<PinnedMetric> metrics) {
+    return jsonEncode([for (final m in metrics) m.toJson()]);
+  }
+
+  /// JSON 字符串 → 列表。任何解析失败/脏项都**逐项跳过**，不整表抛错
+  /// （损坏数据不能导致设置读不出来）。
+  static List<PinnedMetric> decodeList(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return const [];
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return const [];
+    }
+    if (decoded is! List) return const [];
+    final out = <PinnedMetric>[];
+    final seen = <String>{};
+    for (final item in decoded) {
+      final metric = fromJson(item);
+      if (metric == null) continue;
+      if (!seen.add(metric.key)) continue; // 去重：同键重复配置只留一条
+      out.add(metric);
+    }
+    return out;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PinnedMetric && other.kind == kind && other.targetId == targetId;
+
+  @override
+  int get hashCode => Object.hash(kind, targetId);
+
+  @override
+  String toString() => 'PinnedMetric(${kind.storageValue}, $targetId)';
+}
 
 /// 提醒方式（持久化存储值为小写英文，见 [ReminderMethod.storageValue]）。
 enum ReminderMethod {
@@ -59,6 +175,7 @@ class ProfileSettings {
     this.defaultRecordMinutes = defaultDefaultRecordMinutes,
     this.quickReminderEnabled = defaultQuickReminderEnabled,
     this.backgroundTrackingEnabled = defaultBackgroundTrackingEnabled,
+    this.pinnedMetrics = defaultPinnedMetrics,
     required this.timezone,
     required this.updatedAt,
   })  : assert(reminderMinutes >= 1 && reminderMinutes <= maxReminderMinutes),
@@ -100,6 +217,15 @@ class ProfileSettings {
   /// 后台自动记录总开关：默认关（保守——用户显式开启，契约 §6.2 授权引导）。
   static const defaultBackgroundTrackingEnabled = false;
 
+  /// 今日页常驻指标默认值：只放「活动数」一项（首次使用的合理默认）。
+  static const List<PinnedMetric> defaultPinnedMetrics = [
+    PinnedMetric(MetricKind.activityCount),
+  ];
+
+  /// 常驻指标数量上限：防止损坏/恶意数据把指标行撑爆（置于今日页顶部，
+  /// 超过一屏只会换行堆叠，故给一个宽松但有界的上限）。
+  static const maxPinnedMetrics = 20;
+
   /// 默认记录时长候选（设计稿：15/25/30/45/60）。
   static const defaultRecordMinutesChoices = [15, 25, 30, 45, 60];
 
@@ -139,6 +265,9 @@ class ProfileSettings {
   /// 后台自动记录总开关（未授权/关闭时不产生自动条目）。
   final bool backgroundTrackingEnabled;
 
+  /// 今日页常驻指标（用户显式配置，不随筛选联动；顺序即展示顺序）。
+  final List<PinnedMetric> pinnedMetrics;
+
   /// 时区标识。注意：`DateTime.now().timeZoneName` 通常为缩写（如 CST），
   /// 非稳定 IANA 标识，跨设备/DST 还原能力有限——当前仅作展示与兼容用途，
   /// 一期不依赖它做跨时区调度；如需精确时区（IANA）留待二期随登录/多时区需求处理。
@@ -173,6 +302,7 @@ class ProfileSettings {
           defaultRecordMinutes == other.defaultRecordMinutes &&
           quickReminderEnabled == other.quickReminderEnabled &&
           backgroundTrackingEnabled == other.backgroundTrackingEnabled &&
+          _samePinned(other.pinnedMetrics) &&
           timezone == other.timezone &&
           updatedAt == other.updatedAt;
 
@@ -190,6 +320,7 @@ class ProfileSettings {
         defaultRecordMinutes,
         quickReminderEnabled,
         backgroundTrackingEnabled,
+        Object.hashAll(pinnedMetrics.map((m) => m.key)),
         timezone,
         updatedAt,
       );
@@ -213,6 +344,7 @@ class ProfileSettings {
     int? defaultRecordMinutes,
     bool? quickReminderEnabled,
     bool? backgroundTrackingEnabled,
+    List<PinnedMetric>? pinnedMetrics,
     String? timezone,
     DateTime? updatedAt,
   }) {
@@ -253,6 +385,12 @@ class ProfileSettings {
       quickReminderEnabled: quickReminderEnabled ?? this.quickReminderEnabled,
       backgroundTrackingEnabled:
           backgroundTrackingEnabled ?? this.backgroundTrackingEnabled,
+      // 复制为不可变列表：外部拿到的引用改不动内部状态（与其它 getter 一致）。
+      pinnedMetrics: List.unmodifiable(
+        (pinnedMetrics ?? this.pinnedMetrics)
+            .take(maxPinnedMetrics)
+            .toList(growable: false),
+      ),
       // timezone 语义上应非空：空/空白串回退当前时区（防损坏数据持久化空值）。
       timezone: _nonEmptyOrFallback(timezone ?? this.timezone,
           fallback: DateTime.now().timeZoneName),
@@ -274,6 +412,7 @@ class ProfileSettings {
       'default_record_minutes': defaultRecordMinutes,
       'quick_reminder_enabled': quickReminderEnabled,
       'background_tracking_enabled': backgroundTrackingEnabled,
+      'pinned_metrics': PinnedMetric.encodeList(pinnedMetrics),
       'timezone': timezone,
       'updated_at': updatedAt.toUtc().toIso8601String(),
     };
@@ -323,6 +462,11 @@ class ProfileSettings {
       backgroundTrackingEnabled: map['background_tracking_enabled'] == null
           ? defaultBackgroundTrackingEnabled
           : readBool(map['background_tracking_enabled']),
+      // 缺键（旧版本互通文件/同步行）回退空列表，而不是默认「活动数」——
+      // 默认值是"首次使用"语义，旧数据应视为"用户还没配过"，前端再兜底。
+      pinnedMetrics: map['pinned_metrics'] == null
+          ? const []
+          : PinnedMetric.decodeList(map['pinned_metrics']),
       timezone: _nonEmptyOrFallback(readString(map['timezone']),
           fallback: DateTime.now().timeZoneName),
       updatedAt: readDateTime(map['updated_at']),
@@ -332,6 +476,16 @@ class ProfileSettings {
   /// 返回 [value]（trim 后非空）否则 [fallback]；防空白时区值绕过兜底。
   static String _nonEmptyOrFallback(String value, {required String fallback}) {
     return value.trim().isEmpty ? fallback : value;
+  }
+
+  /// 常驻指标列表逐项比较（List 的 `==` 是引用比较，不能直接用）。
+  bool _samePinned(List<PinnedMetric> other) {
+    if (identical(pinnedMetrics, other)) return true;
+    if (pinnedMetrics.length != other.length) return false;
+    for (var i = 0; i < pinnedMetrics.length; i++) {
+      if (pinnedMetrics[i] != other[i]) return false;
+    }
+    return true;
   }
 
   /// 将 [value] 钳制到 [min, max]。

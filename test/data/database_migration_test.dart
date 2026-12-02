@@ -124,8 +124,9 @@ void main() {
       ''');
       db.close(); // sqlite3 Database.close（非 drift 的 dispose）
 
-      // AppDatabase 打开：schemaVersion=4 触发 onUpgrade（addColumn is_auto +
-      // createTable tracking_rules + profile_settings 通用偏好列 + v4 列名修复）。
+      // AppDatabase 打开：schemaVersion=5 触发 onUpgrade（addColumn is_auto +
+      // createTable tracking_rules + profile_settings 通用偏好列 + v4 列名修复
+      // + v5 常驻指标列）。
       final appDb = AppDatabase(NativeDatabase(file));
       try {
         // **迁移后 schema 不变量（r1）**：仅"能读写"不足以证明迁移正确——
@@ -133,7 +134,7 @@ void main() {
         final version = (await appDb.customSelect('PRAGMA user_version')
                 .getSingle())
             .data['user_version'];
-        expect(version, 4, reason: '迁移后 user_version 必须为 4');
+        expect(version, 5, reason: '迁移后 user_version 必须为 5');
         final teCols = await appDb.customSelect(
                 'PRAGMA table_info(time_entries)')
             .get();
@@ -280,7 +281,7 @@ void main() {
         // 重开会走 onCreate（表已存在抛错）而非 _ensureIndexes 补齐，用例
         // 报错而非真实覆盖 r3 修复场景。
         final v2 = raw.select('PRAGMA user_version').first['user_version'];
-        expect(v2, 4, reason: '种子库必须为 v4（SELECT 1 触发建库生效）');
+        expect(v2, 5, reason: '种子库必须为 v5（SELECT 1 触发建库生效）');
         // **前置断言（r6）**：DROP 前先确认索引确实存在——若 SELECT 1 未触发
         // 建库（user_version 仍 0），DROP 是空操作、afterDrop 恒空，自校验
         // 假通过且重开走 onCreate 而非 _ensureIndexes 补齐（正是要防的场景）。
@@ -358,7 +359,7 @@ void main() {
       final raw = sqlite3.open(file.path);
       try {
         final v = raw.select('PRAGMA user_version').first['user_version'];
-        expect(v, 4, reason: '种子库必须为 v4（SELECT 1 触发建库生效）');
+        expect(v, 5, reason: '种子库必须为 v5（SELECT 1 触发建库生效）');
         // 人工倒回 buggy v3：正确列名 → v3 迁移写错的列名。
         raw.execute('ALTER TABLE profile_settings RENAME COLUMN '
             'use24_hour_format TO use_24_hour_format');

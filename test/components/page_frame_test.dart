@@ -9,7 +9,7 @@ void main() {
     expect(AppBreakpoints.expanded, 840);
     expect(AppBreakpoints.wide, 1280);
     expect(AppContentWidth.timer, 1440);
-    expect(AppContentWidth.today, 1120);
+    expect(AppContentWidth.today, 1440);
     expect(AppContentWidth.stats, 1440);
     expect(AppContentWidth.settings, 1280);
     expect(AppContentWidth.form, 760);
