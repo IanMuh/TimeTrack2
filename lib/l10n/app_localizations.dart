@@ -2522,23 +2522,11 @@ abstract class AppLocalizations {
   /// **'自动'**
   String get tlAuto;
 
-  /// No description provided for @tlMerged.
-  ///
-  /// In zh, this message translates to:
-  /// **'已合并'**
-  String get tlMerged;
-
   /// No description provided for @tlRunningTag.
   ///
   /// In zh, this message translates to:
   /// **'进行中'**
   String get tlRunningTag;
-
-  /// No description provided for @tlContinueNext.
-  ///
-  /// In zh, this message translates to:
-  /// **'延续至次日'**
-  String get tlContinueNext;
 
   /// No description provided for @tlFutureBanner.
   ///
@@ -2546,59 +2534,11 @@ abstract class AppLocalizations {
   /// **'未来日期暂无记录——这是正常状态，开始记录后这里会显示条目。'**
   String get tlFutureBanner;
 
-  /// No description provided for @tlLegendAuto.
-  ///
-  /// In zh, this message translates to:
-  /// **'自动'**
-  String get tlLegendAuto;
-
-  /// No description provided for @tlLegendUnassigned.
-  ///
-  /// In zh, this message translates to:
-  /// **'未分配'**
-  String get tlLegendUnassigned;
-
-  /// No description provided for @tlLegendContinue.
-  ///
-  /// In zh, this message translates to:
-  /// **'延续次日'**
-  String get tlLegendContinue;
-
-  /// No description provided for @tlZoom.
-  ///
-  /// In zh, this message translates to:
-  /// **'缩放'**
-  String get tlZoom;
-
-  /// No description provided for @tlSegments.
-  ///
-  /// In zh, this message translates to:
-  /// **'分段/日'**
-  String get tlSegments;
-
   /// No description provided for @tlNow.
   ///
   /// In zh, this message translates to:
   /// **'现在'**
   String get tlNow;
-
-  /// No description provided for @tlAxisTab.
-  ///
-  /// In zh, this message translates to:
-  /// **'时间轴'**
-  String get tlAxisTab;
-
-  /// No description provided for @tlStripTab.
-  ///
-  /// In zh, this message translates to:
-  /// **'比例条'**
-  String get tlStripTab;
-
-  /// No description provided for @tlGroupEntries.
-  ///
-  /// In zh, this message translates to:
-  /// **'条'**
-  String get tlGroupEntries;
 
   /// No description provided for @tlLogsEmpty.
   ///
@@ -2611,6 +2551,66 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'{n} 条记录'**
   String tlEntriesCount(Object n);
+
+  /// No description provided for @tlIdleSummary.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲'**
+  String get tlIdleSummary;
+
+  /// No description provided for @tlIdleGap.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲 {duration}'**
+  String tlIdleGap(String duration);
+
+  /// No description provided for @tlIdleFill.
+  ///
+  /// In zh, this message translates to:
+  /// **'补记'**
+  String get tlIdleFill;
+
+  /// No description provided for @tlDensityCompact.
+  ///
+  /// In zh, this message translates to:
+  /// **'紧凑'**
+  String get tlDensityCompact;
+
+  /// No description provided for @tlDensityProportional.
+  ///
+  /// In zh, this message translates to:
+  /// **'比例'**
+  String get tlDensityProportional;
+
+  /// No description provided for @tlDensity.
+  ///
+  /// In zh, this message translates to:
+  /// **'密度'**
+  String get tlDensity;
+
+  /// No description provided for @tlCollapseDay.
+  ///
+  /// In zh, this message translates to:
+  /// **'折叠'**
+  String get tlCollapseDay;
+
+  /// No description provided for @tlExpandDay.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开'**
+  String get tlExpandDay;
+
+  /// No description provided for @tlCollapseAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部折叠'**
+  String get tlCollapseAll;
+
+  /// No description provided for @tlExpandAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部展开'**
+  String get tlExpandAll;
 
   /// No description provided for @tlSplitPickTime.
   ///

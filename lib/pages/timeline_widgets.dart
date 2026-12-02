@@ -4,14 +4,43 @@ import 'package:intl/intl.dart';
 import '../components/activity_color_dot.dart';
 import '../components/tnum_text.dart';
 import '../l10n/app_localizations.dart';
+import '../utils/date_time_ext.dart' show formatDurationCompact;
 import '../utils/time_format.dart';
-import '../utils/day_metrics.dart' show formatHm;
+import '../utils/day_metrics.dart' show formatEntryDuration, formatHm;
 import '../viewmodels/time_entry.dart';
 
-/// 时间线页子件（对照 design/timeline.html：竖向时间轴主视图 + 比例条 +
-/// 条目列表行 + 汇总数字带）。
+/// 时间线页子件（对照 design/timeline.html，紧凑重排版）。
+///
+/// 单日主视图只有一条时间轴：每行固定高度、懒构建，时段 / 活动 / 备注 /
+/// 主分类 / 时长 / 徽标横向铺开——不再另外渲染一份全量条目明细表
+/// （此前同一批数据被渲染三遍，滚动距离是内容的 2–3 倍）。
 
-/// 汇总数字带（轻量一行：总时长 · 会话 · 最长连续）。
+/// 紧凑密度行高（固定，[SliverFixedExtentList] 依赖它跳过子项测量）。
+const double kTlRowHeight = 36;
+
+/// 比例密度行高上限（行高 = clamp(36, 时长映射, 72)——真实比例坐标会让
+/// 4 小时条目变成十几屏高，这里只做"长短有轻重"的视觉暗示）。
+const double kTlRowHeightMax = 72;
+
+/// 空闲空隙行的显示阈值：更短的接缝（相邻条目差几十秒）不占行。
+const int kTlIdleThresholdMinutes = 5;
+
+/// 空闲行高度。
+const double kTlIdleRowHeight = 24;
+
+/// 概览条高度（压缩后的导航条）。
+const double kTlStripHeight = 22;
+
+/// 行密度。
+enum TlDensity {
+  /// 固定 36px（默认，一屏约 18–20 行）。
+  compact,
+
+  /// 行高随时长浮动 36–72px（长时段更"重"，扫一眼能看出时长分布）。
+  proportional,
+}
+
+/// 汇总数字带（轻量一行：总时长 · 会话 · 最长连续 · 空闲）。
 class TlSummaryStrip extends StatelessWidget {
   const TlSummaryStrip({
     super.key,
@@ -19,6 +48,7 @@ class TlSummaryStrip extends StatelessWidget {
     required this.total,
     required this.sessions,
     required this.longest,
+    this.idle,
   });
 
   final AppLocalizations l10n;
@@ -26,13 +56,18 @@ class TlSummaryStrip extends StatelessWidget {
   final int sessions;
   final Duration longest;
 
+  /// 条目之间的空闲总时长（与时间轴上的空闲行同口径）。
+  final Duration? idle;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final idle = this.idle;
     final items = [
       (l10n.todayTotalDuration, formatHm(total)),
       (l10n.timerTodaySessions, '$sessions'),
       (l10n.tlLongest, formatHm(longest)),
+      if (idle != null) (l10n.tlIdleSummary, formatHm(idle)),
     ];
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -64,128 +99,92 @@ class TlSummaryStrip extends StatelessWidget {
   }
 }
 
-/// 竖向时间轴（主视图）：左列时刻+时长 / 中列彩色节点竖轴 / 右列浅染卡。
-class TlVerticalTimeline extends StatelessWidget {
-  const TlVerticalTimeline({
+/// 行内断点裁剪（整段列表算一次，避免每行 LayoutBuilder）。
+class TlRowMetrics {
+  const TlRowMetrics({
+    required this.showEndTime,
+    required this.showCategory,
+    required this.timeColumnWidth,
     this.use24 = true,
-    super.key,
-    required this.entries,
-    required this.unassignedActivityId,
-    required this.now,
-    required this.onEntryTap,
-    this.dayGroups = false,
   });
 
-  /// 24 小时制（用户偏好，透传行组件）。
+  /// 时段列显示 `06:58–08:02`（false = 只显示开始时刻）。
+  final bool showEndTime;
+
+  /// 显示主分类路径列（≥840）。
+  final bool showCategory;
+
+  final double timeColumnWidth;
   final bool use24;
 
-  final List<TimeEntry> entries;
-  final String? unassignedActivityId;
-  final DateTime now;
-  final ValueChanged<TimeEntry> onEntryTap;
+  /// 秒级行（< 1 分钟）的时段列宽度。
+  ///
+  /// 秒级文本比分钟级长约 3 个字符（`09:05:03–09:05:04`），沿用分钟宽度会
+  /// 被 ellipsis 截掉后半段——而截掉的正是"结束时刻"。整段列表若含秒级
+  /// 条目就用这个更宽的列，保证同一列内各行对齐。
+  double get secondTimeColumnWidth {
+    if (showEndTime) return use24 ? 132.0 : 196.0;
+    return use24 ? 62.0 : 80.0;
+  }
 
-  /// 跨度模式下按日期分组（分组头：日期 · N 条 · 小计）。
-  final bool dayGroups;
-
-  @override
-  Widget build(BuildContext context) {
-    if (entries.isEmpty) return const SizedBox.shrink();
-    final sorted = [...entries]..sort((a, b) => a.startAt.compareTo(b.startAt));
-    if (!dayGroups) {
-      return Column(children: [_axis(sorted, context)]);
-    }
-    final byDay = <DateTime, List<TimeEntry>>{};
-    for (final e in sorted) {
-      final d = DateTime(e.startAt.year, e.startAt.month, e.startAt.day);
-      byDay.putIfAbsent(d, () => []).add(e);
-    }
-    return Column(
-      children: [
-        for (final day in byDay.keys) ...[
-          _DayGroupHeader(day: day, count: byDay[day]!.length),
-          _axis(byDay[day]!, context),
-        ],
-      ],
+  factory TlRowMetrics.of(double width, {required bool use24}) {
+    final showEnd = width >= 600;
+    // 12 时制 "09:05 AM–10:30 AM" 明显更宽，时段列随制式加宽。
+    final timeWidth = showEnd ? (use24 ? 96.0 : 148.0) : (use24 ? 44.0 : 60.0);
+    return TlRowMetrics(
+      showEndTime: showEnd,
+      showCategory: width >= 840,
+      timeColumnWidth: timeWidth,
+      use24: use24,
     );
   }
 
-  Widget _axis(List<TimeEntry> list, BuildContext context) {
-    return Column(
-      children: [
-        for (var i = 0; i < list.length; i++)
-          TlTimelineRow(
-            use24: use24,
-            entry: list[i],
-            previous: i > 0 ? list[i - 1] : null,
-            unassigned: list[i].activityId == unassignedActivityId,
-            now: now,
-            onTap: () => onEntryTap(list[i]),
-          ),
-      ],
-    );
-  }
+  /// 同一列宽但改用秒级宽度（列表内含秒级条目时整段统一）。
+  TlRowMetrics withSecondPrecision() => TlRowMetrics(
+    showEndTime: showEndTime,
+    showCategory: showCategory,
+    timeColumnWidth: secondTimeColumnWidth,
+    use24: use24,
+  );
 }
 
-class _DayGroupHeader extends StatelessWidget {
-  const _DayGroupHeader({required this.day, required this.count});
-
-  final DateTime day;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final label = DateFormat('M月d日 EEE', 'zh').format(day);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            l10n.tlEntriesCount(count),
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 单条时间轴行：时刻+时长 | 节点 | 浅染卡。
+/// 单条时间轴行：
+/// 时段 | 色轨+色点 | 活动名 | 备注 | 主分类 | 时长 | 徽标。
+///
+/// 高度由 [height] 注入（紧凑固定 [kTlRowHeight]；比例密度按行高阶跃式
+/// 拉高，见 [TlTimelineSection.rowHeightOf]）。内容本身单行不换行。
 class TlTimelineRow extends StatelessWidget {
   const TlTimelineRow({
     super.key,
     required this.entry,
-    required this.previous,
-    required this.unassigned,
     required this.now,
+    required this.unassigned,
+    required this.metrics,
     required this.onTap,
-    this.use24 = true,
+    this.categoryLabel,
+    this.height = kTlRowHeight,
+    this.windowStart,
+    this.windowEnd,
   });
 
   final TimeEntry entry;
-  final TimeEntry? previous;
+  final DateTime now;
 
   /// 该条目是否属于"未分配"活动。
   final bool unassigned;
-  final DateTime now;
+
+  final TlRowMetrics metrics;
   final VoidCallback onTap;
 
-  /// 24 小时制（用户偏好；12 时制显示 09:05 AM 形态）。
-  final bool use24;
+  /// 行高（紧凑 36 / 比例 36–72）。
+  final double height;
 
-  /// 左列宽度：12 时制 "09:05 AM" 8 字符在 56px 内折行破坏对齐——加宽。
-  double get _leftColumn => use24 ? 56.0 : 76.0;
-  static const _trackWidth = 26.0;
+  /// 时长裁剪窗口（与汇总同口径；null = 不裁剪）。
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+
+  /// 主分类路径（如 `工作·开发`）；null = 该活动未挂分类或未加载。
+  final String? categoryLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -197,548 +196,766 @@ class TlTimelineRow extends StatelessWidget {
     final color = unassigned
         ? const Color(0xffa1a1aa)
         : Color(entry.activityColorSnapshot ?? 0xff10b981);
-    final gap = previous == null
-        ? 0.0
-        : entry.startAt.difference(previous!.startAt).inMinutes >= 120
-        ? 10.0
-        : 0.0;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: EdgeInsets.only(top: 6 + gap, bottom: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 左列：开始时刻 + 时长。
-            SizedBox(
-              width: _leftColumn,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  TnumText(
-                    formatClockOf(entry.startAt, use24: use24),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurface,
-                    ),
+    // 行内时长与汇总同口径：有窗口时按窗口裁剪（跨夜只计当日、历史范围的
+    // 未结束条目只到范围终点），否则退回"到当前时刻"。
+    final wStart = windowStart;
+    final wEnd = windowEnd;
+    final duration = wStart != null && wEnd != null
+        ? entry.durationInWindow(windowStart: wStart, windowEnd: wEnd, now: now)
+        : entry.durationUntil(now);
+
+    final end = entry.endAt;
+    // 秒级条目（< 1 分钟）起止时刻带秒，否则两端会塌成同一分钟。
+    final secondLevel = duration.inSeconds < 60;
+    String clock(DateTime t) => secondLevel
+        ? formatClockWithSeconds(t, use24: metrics.use24)
+        : formatClockOf(t, use24: metrics.use24);
+    final span = metrics.showEndTime
+        ? '${clock(entry.startAt)}–${end == null ? l10n.tlNow : clock(end)}'
+        : clock(entry.startAt);
+
+    return SizedBox(
+      height: height,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              // 时段（定宽，右对齐贴着色轨）。
+              SizedBox(
+                width: metrics.timeColumnWidth,
+                child: TnumText(
+                  span,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: scheme.onSurfaceVariant,
                   ),
-                  const SizedBox(height: 2),
-                  TnumText(
-                    formatHm(entry.durationUntil(now)),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // 中列：竖向轨道 + 节点。
-            SizedBox(
-              width: _trackWidth,
-              child: Column(
-                children: [
-                  Container(width: 2, height: 8, color: scheme.outline),
-                  Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: scheme.surface, width: 2.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: color.withValues(alpha: 0.3),
-                          blurRadius: 4,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(width: 2, height: 34, color: scheme.outline),
-                ],
-              ),
-            ),
-            const SizedBox(width: 4),
-            // 右列：浅染卡。
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: dark ? 0.10 : 0.07),
-                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              const SizedBox(width: 6),
+              // 色轨 + 节点：竖线贯穿整行高，行紧排即视觉连续（无需整层画布）。
+              SizedBox(
+                width: 12,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.activityNameSnapshot,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: dark ? _lighter(color) : _darker(color),
-                            ),
-                          ),
-                        ),
-                        if (entry.isAuto) ...[
-                          _Tag(
-                            color: const Color(0xff0ea5e9),
-                            label: l10n.tlAuto,
-                            icon: Icons.auto_awesome_rounded,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        if (unassigned) ...[
-                          _Tag(
-                            color: const Color(0xff71717a),
-                            label: l10n.tlMerged,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        if (running)
-                          _Tag(
-                            color: const Color(0xff6366f1),
-                            label: l10n.tlContinueNext,
-                            pulsing: true,
-                          ),
-                      ],
+                    Positioned(
+                      top: 0,
+                      bottom: 0,
+                      child: Container(
+                        width: 1.5,
+                        color: scheme.outlineVariant,
+                      ),
                     ),
-                    if (entry.note.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        entry.note,
+                    ActivityColorDot(color, size: 8, ringWidth: 2),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              // 活动名 + 备注（弹性分配，超长各自省略）。
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      flex: 3,
+                      child: Text(
+                        entry.activityNameSnapshot,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: dark ? _lighter(color) : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (entry.note.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          entry.note,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 活动名用色：浅色底卡用深阶（darken 28%）、深色底卡用亮阶（lighten）。
-  static Color _darker(Color c) => _shift(c, 0.72);
-  static Color _lighter(Color c) => _shift(c, 1.35);
-
-  static Color _shift(Color c, double f) => Color.fromARGB(
-    255,
-    (c.r * 255.0 * f).round().clamp(0, 255),
-    (c.g * 255.0 * f).round().clamp(0, 255),
-    (c.b * 255.0 * f).round().clamp(0, 255),
-  );
-}
-
-class _Tag extends StatelessWidget {
-  const _Tag({
-    required this.color,
-    required this.label,
-    this.icon,
-    this.pulsing = false,
-  });
-
-  final Color color;
-  final String label;
-  final IconData? icon;
-  final bool pulsing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null)
-            Icon(icon, size: 10, color: color)
-          else if (pulsing)
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.3, end: 1),
-              duration: const Duration(milliseconds: 900),
-              builder: (context, o, _) => Opacity(
-                opacity: o,
-                child: Container(
-                  width: 4,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
-          if (icon != null || pulsing) const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w500,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 比例条轨道（次要 tab）：24h 等比色块 + 整点刻度 + 现在线 + 缩放。
-class TlStripTrack extends StatelessWidget {
-  const TlStripTrack({
-    super.key,
-    required this.entries,
-    required this.unassignedActivityId,
-    required this.now,
-    required this.zoom,
-    required this.onEntryTap,
-    this.segments = 1,
-  });
-
-  final List<TimeEntry> entries;
-  final String? unassignedActivityId;
-  final DateTime now;
-  final double zoom; // 1.0 = 视口宽；>1 横向滚动
-  final ValueChanged<TimeEntry> onEntryTap;
-
-  /// 分段堆叠（1–12）：24h 分 N 段纵向堆叠窄轨道（契约 §4.3 已定交互）。
-  final int segments;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final dayStart = DateTime(now.year, now.month, now.day);
-    final totalMin = 24 * 60.0;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final trackWidth = constraints.maxWidth * zoom;
-        double dxOf(DateTime t) {
-          final m = t.difference(dayStart).inMinutes.clamp(0, 24 * 60);
-          return m / totalMin * trackWidth;
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 图例小字。
-            Wrap(
-              spacing: 12,
-              children: [
-                _legend(l10n.tlLegendAuto, const Color(0xff0ea5e9)),
-                _legend(l10n.tlLegendUnassigned, const Color(0xffa1a1aa)),
-                _legend(l10n.tlLegendContinue, const Color(0xff6366f1)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: trackWidth,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 整点刻度（每 4h 一个标签 + 竖线贯穿轨道）。
-                    SizedBox(
-                      height: 16,
-                      child: Stack(
-                        children: [
-                          for (var h = 0; h <= 24; h += 4)
-                            Positioned(
-                              left: h / 24.0 * trackWidth - (h == 24 ? 30 : 0),
-                              child: TnumText(
-                                '${h.toString().padLeft(2, '0')}:00',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    // 轨道 + 色块（segments 段堆叠：每段一行窄轨道）。
-                    for (var seg = 0; seg < segments; seg++)
-                      ..._segmentRow(
-                        context,
-                        seg: seg,
-                        segments: segments,
-                        trackWidth: trackWidth,
-                        dxOf: dxOf,
-                        scheme: scheme,
-                        entries: entries,
-                        now: now,
-                        unassignedActivityId: unassignedActivityId,
-                        onEntryTap: onEntryTap,
-                        showNow:
-                            seg ==
-                            (now.hour * 60 + now.minute) ~/
-                                (24 * 60 ~/ segments),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  /// 单段窄轨道（段内窗口 = 24h/segments；色块按全局时刻映射到段内）。
-  List<Widget> _segmentRow(
-    BuildContext context, {
-    required int seg,
-    required int segments,
-    required double trackWidth,
-    required double Function(DateTime) dxOf,
-    required ColorScheme scheme,
-    required List<TimeEntry> entries,
-    required DateTime now,
-    required String? unassignedActivityId,
-    required ValueChanged<TimeEntry> onEntryTap,
-    required bool showNow,
-  }) {
-    final winMin = 24 * 60 / segments;
-    final segStartMin = seg * winMin;
-    final dayStart = DateTime(now.year, now.month, now.day);
-    double localX(DateTime t) {
-      final m = t.difference(dayStart).inMinutes - segStartMin;
-      return (m / winMin).clamp(0.0, 1.0) * trackWidth;
-    }
-
-    return [
-      if (seg > 0) const SizedBox(height: 6),
-      Stack(
-        children: [
-          Container(
-            height: 34,
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          for (final e in entries)
-            () {
-              final x = localX(e.startAt);
-              final end = e.endAt ?? now;
-              final w = (localX(end) - x).clamp(2.0, trackWidth);
-              if (w <= 2.0) return const SizedBox.shrink();
-              final color = e.activityId == unassignedActivityId
-                  ? const Color(0xffa1a1aa)
-                  : Color(e.activityColorSnapshot ?? 0xff10b981);
-              final showLabel = w > 64 && segments <= 3;
-              return Positioned(
-                left: x,
-                top: 4,
-                width: w,
-                child: GestureDetector(
-                  onTap: () => onEntryTap(e),
-                  child: Container(
-                    height: 26,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    alignment: Alignment.centerLeft,
-                    child: showLabel
-                        ? Text(
-                            e.activityNameSnapshot,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white,
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-              );
-            }(),
-          if (showNow)
-            Positioned(
-              left: localX(now),
-              top: 0,
-              bottom: 0,
-              child: Container(width: 1.5, color: const Color(0xfff43f5e)),
-            ),
-          Positioned(
-            left: 6,
-            top: 10,
-            child: TnumText(
-              segments > 6
-                  ? (segStartMin ~/ 60).toString().padLeft(2, '0')
-                  : '${(segStartMin ~/ 60).toString().padLeft(2, '0')}–'
-                        '${((segStartMin + winMin) ~/ 60).toString().padLeft(2, '0')}',
-              style: TextStyle(
-                fontSize: 10,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ];
-  }
-
-  Widget _legend(String label, Color c) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-      ),
-      const SizedBox(width: 4),
-      Text(
-        label,
-        style: const TextStyle(fontSize: 10.5, color: Color(0xff71717a)),
-      ),
-    ],
-  );
-}
-
-/// 条目列表行（全宽表格化：时刻+时长 | 色点+名+备注 | 徽标）。
-class TlEntryListRow extends StatelessWidget {
-  const TlEntryListRow({
-    super.key,
-    required this.entry,
-    required this.now,
-    required this.onTap,
-    this.use24 = true,
-  });
-
-  final TimeEntry entry;
-  final DateTime now;
-  final VoidCallback onTap;
-
-  /// 24 小时制（用户偏好）。
-  final bool use24;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 84,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TnumText(
-                    formatClockOf(entry.startAt, use24: use24),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  TnumText(
-                    formatHm(entry.durationUntil(now)),
+              if (metrics.showCategory && categoryLabel != null) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Text(
+                    categoryLabel!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
-            ),
-            ActivityColorDot(
-              Color(entry.activityColorSnapshot ?? 0xffa1a1aa),
-              size: 10,
-              ringWidth: 0,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    entry.activityNameSnapshot,
+                ),
+              ],
+              const SizedBox(width: 8),
+              // 时长（定宽右对齐，tabular 数字不抖动）。
+              SizedBox(
+                width: 44,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TnumText(
+                    formatEntryDuration(duration),
                     maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
                     ),
                   ),
-                  if (entry.note.isNotEmpty)
+                ),
+              ),
+              // 徽标（图标级；含义由 tooltip 承载）。列宽按实际徽标数量算——
+              // 定宽在"自动 + 运行中"叠加时溢出（实机回归抓到的 8px 溢出）。
+              if (unassigned || entry.isAuto || running) ...[
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 14 *
+                      ((unassigned ? 1 : 0) +
+                          (entry.isAuto ? 1 : 0) +
+                          (running ? 1 : 0)),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (unassigned)
+                        _RowBadge(
+                          tooltip: l10n.unassignedActivity,
+                          icon: Icons.call_merge_rounded,
+                          color: const Color(0xff71717a),
+                        ),
+                      if (entry.isAuto)
+                        _RowBadge(
+                          tooltip: l10n.tlAuto,
+                          icon: Icons.auto_awesome_rounded,
+                          color: const Color(0xff0ea5e9),
+                        ),
+                      if (running)
+                        _RowBadge(
+                          tooltip: l10n.tlRunningTag,
+                          color: const Color(0xff6366f1),
+                          pulsing: true,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 活动名用色：深色底用亮阶，浅色底保持正文色（避免低对比度彩色文字）。
+  static Color _lighter(Color c) => Color.fromARGB(
+    255,
+    (c.r * 255.0 * 1.35).round().clamp(0, 255),
+    (c.g * 255.0 * 1.35).round().clamp(0, 255),
+    (c.b * 255.0 * 1.35).round().clamp(0, 255),
+  );
+}
+
+/// 行内徽标（图标 12px 或呼吸圆点；紧凑行放不下文字胶囊）。
+class _RowBadge extends StatelessWidget {
+  const _RowBadge({
+    required this.tooltip,
+    required this.color,
+    this.icon,
+    this.pulsing = false,
+  });
+
+  final String tooltip;
+  final Color color;
+  final IconData? icon;
+  final bool pulsing;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = icon != null
+        ? Icon(icon, size: 12, color: color)
+        : TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0.3, end: 1),
+            duration: const Duration(milliseconds: 900),
+            builder: (context, o, _) => Opacity(
+              opacity: o,
+              child: Container(
+                width: 5,
+                height: 5,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+            ),
+          );
+    return Tooltip(
+      message: tooltip,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 2),
+        child: SizedBox(width: 12, height: 12, child: Center(child: child)),
+      ),
+    );
+  }
+}
+
+/// 时间轴一行的布局规格（渲染与滚动定位共用同一份计算）。
+///
+/// 空闲行与条目行高不同，比例密度下条目行还随时长变化——"跳到现在"若按
+/// 固定 36px × 行号估算会跳错位置，所以布局只在这里算一次。
+class TlRowSpec {
+  const TlRowSpec.entry({required this.entry, required this.height})
+    : idleFrom = null,
+      idleTo = null;
+
+  const TlRowSpec.idle({
+    required this.idleFrom,
+    required this.idleTo,
+    this.height = kTlIdleRowHeight,
+  }) : entry = null;
+
+  final TimeEntry? entry;
+  final DateTime? idleFrom;
+  final DateTime? idleTo;
+  final double height;
+
+  bool get isIdle => entry == null;
+}
+
+/// 行内时长（按渲染范围裁剪）。
+///
+/// 直接用 `entry.durationUntil(now)` 会把跨夜条目算成 8 小时、把历史范围里
+/// 的未结束条目算成"到现在"——行上显示的时长必须与汇总同口径。
+Duration tlEntryDurationInWindow(
+  TimeEntry entry, {
+  required DateTime windowStart,
+  required DateTime windowEnd,
+  required DateTime now,
+}) => entry.durationInWindow(
+  windowStart: windowStart,
+  windowEnd: windowEnd,
+  now: now,
+);
+
+/// 比例密度行高：按时长在 [kTlRowHeight, kTlRowHeightMax] 间线性映射
+/// （4 小时封顶）。**不做真实坐标定位**——真实比例会把 4 小时条目拉成
+/// 十几屏、短条目挤成 2px 线（Clockify 能那么做是因为它共享网格）。
+///
+/// [windowStart]/[windowEnd] 非空时按时长裁剪口径取高，与行内显示一致。
+double tlRowHeightFor(
+  TimeEntry entry,
+  DateTime now,
+  TlDensity density, {
+  DateTime? windowStart,
+  DateTime? windowEnd,
+}) {
+  if (density == TlDensity.compact) return kTlRowHeight;
+  final duration = windowStart != null && windowEnd != null
+      ? tlEntryDurationInWindow(
+          entry,
+          windowStart: windowStart,
+          windowEnd: windowEnd,
+          now: now,
+        )
+      : entry.durationUntil(now);
+  final minutes = duration.inMinutes.clamp(0, 240);
+  return kTlRowHeight + (kTlRowHeightMax - kTlRowHeight) * (minutes / 240);
+}
+
+/// 计算一段条目（已按 startAt 升序）的行布局：条目行之间插入 ≥ 阈值 的
+/// 空闲行。首个条目前的清晨不算空闲（那是没记录，不是"漏记"）。
+///
+/// [dayBoundary] 非空时（多日视图的单个日分组）把跨日断档截断：昨天 23:00
+/// 到今天 09:00 的 10 小时是**隔夜**，不该算成当天"空闲 600 分钟"。
+List<TlRowSpec> tlRowSpecs(
+  List<TimeEntry> entries, {
+  required DateTime now,
+  required TlDensity density,
+  required bool includeIdle,
+  DateTime? dayBoundary,
+  DateTime? windowStart,
+  DateTime? windowEnd,
+}) {
+  final rows = <TlRowSpec>[];
+  DateTime? prevEnd;
+  for (final entry in entries) {
+    if (includeIdle && prevEnd != null) {
+      final from = _laterOf(prevEnd, dayBoundary);
+      final gap = entry.startAt.difference(from);
+      // gap 为负（空隙整段落在日界之前）时 inMinutes < 阈值，自然跳过。
+      if (gap.inMinutes >= kTlIdleThresholdMinutes) {
+        rows.add(TlRowSpec.idle(idleFrom: from, idleTo: entry.startAt));
+      }
+    }
+    rows.add(
+      TlRowSpec.entry(
+        entry: entry,
+        height: tlRowHeightFor(
+          entry,
+          now,
+          density,
+          windowStart: windowStart,
+          windowEnd: windowEnd,
+        ),
+      ),
+    );
+    // 运行中条目没有结束时刻：其后不可能有"空闲"（时间还在走）。
+    prevEnd = entry.endAt;
+  }
+  return rows;
+}
+
+/// 两个时刻取较晚者（[a] 非空、[b] 为空时返回 [a]）。
+DateTime _laterOf(DateTime a, DateTime? b) =>
+    b != null && b.isAfter(a) ? b : a;
+
+/// 时间轴区段（sliver 组）：可选粘性日头 + 懒构建行列表（含空闲行）。
+///
+/// 单个 [SliverMainAxisGroup] 内 pin 日头，滚动时日头贴顶——多日跨度下
+/// 永远知道当前在哪一天。日头可点击折叠整日（多日视图默认只展开锚点日）。
+class TlTimelineSection extends StatelessWidget {
+  const TlTimelineSection({
+    super.key,
+    required this.entries,
+    required this.now,
+    required this.unassignedActivityId,
+    required this.metrics,
+    required this.onEntryTap,
+    this.day,
+    this.categoryLabelOf,
+    this.density = TlDensity.compact,
+    this.collapsed = false,
+    this.onToggleCollapsed,
+    this.showIdle = false,
+    this.windowStart,
+    this.windowEnd,
+    this.onIdleTap,
+  });
+
+  final List<TimeEntry> entries;
+  final DateTime now;
+  final String? unassignedActivityId;
+  final TlRowMetrics metrics;
+  final ValueChanged<TimeEntry> onEntryTap;
+
+  /// 分组日（null = 单日视图，不显示日头）。
+  final DateTime? day;
+
+  final String? Function(TimeEntry entry)? categoryLabelOf;
+
+  final TlDensity density;
+
+  /// 整日折叠（仅多日视图有意义）。
+  final bool collapsed;
+  final VoidCallback? onToggleCollapsed;
+
+  /// 显示空闲行（只显示，不可补记）。
+  final bool showIdle;
+
+  /// 时长裁剪窗口（行内时长、日头小计、比例行高共用）。
+  ///
+  /// 跨夜条目只计落在窗口内的部分；历史范围里的未结束条目只到窗口终点。
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+
+  /// 点空闲行=用该区间预填新增对话框。
+  ///
+  /// **仅当日视图传入**：`add` 指令只接受 HH:MM（锚定今日），在历史日期上
+  /// 点补记会把条目静默建到今天——所以过去/未来日期只显示空闲时长。
+  final void Function(DateTime start, DateTime end)? onIdleTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final day = this.day;
+    final l10n = AppLocalizations.of(context)!;
+    final specs = collapsed
+        ? const <TlRowSpec>[]
+        : tlRowSpecs(
+            entries,
+            now: now,
+            density: density,
+            includeIdle: showIdle,
+            dayBoundary: day,
+            windowStart: windowStart,
+            windowEnd: windowEnd,
+          );
+    // 段内含秒级条目时整段用更宽的时段列，避免秒级文本被 ellipsis 截掉
+    // 结束时刻；不含则保持紧凑列宽。
+    final hasShort = entries.any(
+      (e) => _durationOf(e).inSeconds < 60,
+    );
+    final rowMetrics = hasShort ? metrics.withSecondPrecision() : metrics;
+    // 行高一致（紧凑密度 + 无空闲行）时走定高列表——它不需要对子项做布局
+    // 就能拿到主轴尺寸；混合高度只能让子项自定高（SliverList.builder）。
+    final uniform =
+        specs.isEmpty || specs.every((s) => s.height == specs.first.height);
+    return SliverMainAxisGroup(
+      slivers: [
+        if (day != null)
+          _DayHeaderSliver(
+            day: day,
+            entries: entries,
+            now: now,
+            windowStart: windowStart,
+            windowEnd: windowEnd,
+            collapsed: collapsed,
+            onToggle: onToggleCollapsed,
+          ),
+        if (uniform)
+          SliverFixedExtentList(
+            itemExtent: specs.isEmpty ? kTlRowHeight : specs.first.height,
+            delegate: SliverChildBuilderDelegate(
+              (context, index) =>
+                  _buildRow(context, specs[index], l10n, rowMetrics),
+              childCount: specs.length,
+            ),
+          )
+        else
+          SliverList.builder(
+            itemCount: specs.length,
+            itemBuilder: (context, index) =>
+                _buildRow(context, specs[index], l10n, rowMetrics),
+          ),
+      ],
+    );
+  }
+
+  /// 条目在本段窗口内的时长（决定是否用秒级显示）。
+  Duration _durationOf(TimeEntry e) {
+    final wStart = windowStart;
+    final wEnd = windowEnd;
+    return wStart != null && wEnd != null
+        ? e.durationInWindow(windowStart: wStart, windowEnd: wEnd, now: now)
+        : e.durationUntil(now);
+  }
+
+  Widget _buildRow(
+    BuildContext context,
+    TlRowSpec spec,
+    AppLocalizations l10n,
+    TlRowMetrics rowMetrics,
+  ) {
+    final entry = spec.entry;
+    if (entry == null) {
+      final from = spec.idleFrom!;
+      final to = spec.idleTo!;
+      final onTap = onIdleTap;
+      return _IdleRow(
+        label: l10n.tlIdleGap(formatDurationCompact(to.difference(from))),
+        // 无补记入口时只显示时长（历史/未来日期）。
+        fillLabel: onTap == null ? null : l10n.tlIdleFill,
+        onFill: onTap == null ? null : () => onTap(from, to),
+      );
+    }
+    return TlTimelineRow(
+      key: ValueKey(entry.id),
+      entry: entry,
+      now: now,
+      unassigned: entry.activityId == unassignedActivityId,
+      metrics: rowMetrics,
+      categoryLabel: categoryLabelOf?.call(entry),
+      onTap: () => onEntryTap(entry),
+      height: spec.height,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+    );
+  }
+}
+
+/// 空闲空隙行（24px）：`······ 空闲 15 分钟 ··· ＋ 补记 ······`。
+///
+/// 把"没有记录的时间"显式画出来：时间轴视觉连续、一眼看出漏记多少，
+/// 点"补记"直接用该区间预填新增对话框。
+class _IdleRow extends StatelessWidget {
+  const _IdleRow({
+    required this.label,
+    required this.fillLabel,
+    required this.onFill,
+  });
+
+  final String label;
+
+  /// null = 不可补记（历史/未来日期只显示空闲时长）。
+  final String? fillLabel;
+  final VoidCallback? onFill;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final line = Expanded(
+      child: Divider(
+        height: 1,
+        thickness: 1,
+        color: scheme.outlineVariant.withValues(alpha: 0.7),
+      ),
+    );
+    final fill = fillLabel;
+    final tap = onFill;
+    return InkWell(
+      onTap: tap,
+      child: SizedBox(
+        height: kTlIdleRowHeight,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              line,
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+              ),
+              if (fill != null) ...[
+                const SizedBox(width: 8),
+                Icon(Icons.add_rounded, size: 11, color: scheme.primary),
+                Text(
+                  fill,
+                  style: TextStyle(fontSize: 10.5, color: scheme.primary),
+                ),
+              ],
+              const SizedBox(width: 8),
+              line,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 粘性日头：日期 · N 条 · 小计（可点折叠整日）。
+class _DayHeaderSliver extends StatelessWidget {
+  const _DayHeaderSliver({
+    required this.day,
+    required this.entries,
+    required this.now,
+    this.windowStart,
+    this.windowEnd,
+    this.collapsed = false,
+    this.onToggle,
+  });
+
+  final DateTime day;
+  final List<TimeEntry> entries;
+  final DateTime now;
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+  final bool collapsed;
+  final VoidCallback? onToggle;
+
+  static const double _height = 34;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    final label = DateFormat.MMMEd(locale).format(day);
+    // 小计按日裁剪：跨夜条目只计当日部分，未结束条目只到当日 24:00（或
+    // 传入的窗口终点），与行内时长/汇总带同口径。
+    final wStart = windowStart ?? day;
+    final wEnd = windowEnd ?? DateTime(day.year, day.month, day.day + 1);
+    var sum = Duration.zero;
+    for (final e in entries) {
+      sum += e.durationInWindow(
+        windowStart: wStart,
+        windowEnd: wEnd,
+        now: now,
+      );
+    }
+    final toggle = onToggle;
+    return SliverPersistentHeader(
+      pinned: true,
+      delegate: _DayHeaderDelegate(
+        height: _height,
+        child: Material(
+          color: scheme.surface,
+          child: InkWell(
+            // Key 供测试定位（sliver 本身不是 RenderBox，无法直接 tap）。
+            key: ValueKey('tl-day-header-${day.toIso8601String()}'),
+            onTap: toggle,
+            child: SizedBox(
+              height: _height,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  children: [
+                    if (toggle != null) ...[
+                      Icon(
+                        collapsed
+                            ? Icons.chevron_right_rounded
+                            : Icons.expand_more_rounded,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 2),
+                    ],
                     Text(
-                      entry.note,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      label,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      l10n.tlEntriesCount(entries.length),
+                      style: TextStyle(
+                        fontSize: 11,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                ],
-              ),
-            ),
-            if (entry.isAuto)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 12,
-                  color: const Color(0xff0ea5e9),
-                ),
-              ),
-            if (entry.isRunning)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0.3, end: 1),
-                  duration: const Duration(milliseconds: 900),
-                  builder: (context, o, _) => Opacity(
-                    opacity: o,
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: Color(0xff6366f1),
-                        shape: BoxShape.circle,
+                    const Spacer(),
+                    TnumText(
+                      formatHm(sum),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DayHeaderDelegate extends SliverPersistentHeaderDelegate {
+  _DayHeaderDelegate({required this.height, required this.child});
+
+  final double height;
+  final Widget child;
+
+  @override
+  double get minExtent => height;
+
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) => child;
+
+  @override
+  bool shouldRebuild(covariant _DayHeaderDelegate oldDelegate) =>
+      oldDelegate.child != child || oldDelegate.height != height;
+}
+
+/// 概览条（原"比例条"tab 压缩版）：24h 比例色块 + 现在线，块可点开编辑。
+///
+/// 去掉了刻度文字 / 缩放 / 分段控件——它们只服务可视化，而可视化如今由
+/// 唯一主视图（竖向时间轴）承担，此条仅做"一天形状"的全局导航。
+class TlOverviewStrip extends StatelessWidget {
+  const TlOverviewStrip({
+    super.key,
+    required this.entries,
+    required this.unassignedActivityId,
+    required this.dayStart,
+    required this.now,
+    required this.onEntryTap,
+  });
+
+  final List<TimeEntry> entries;
+  final String? unassignedActivityId;
+
+  /// 查看的日期（零点）——概览条是"该日 24h"坐标，不能用当前时钟推，
+  /// 否则翻看历史日期时全部色块落到 0 点之前被钳成一条。
+  final DateTime dayStart;
+
+  final DateTime now;
+  final ValueChanged<TimeEntry> onEntryTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final totalMin = 24 * 60.0;
+    final isToday = DateTime(now.year, now.month, now.day) == dayStart;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        double dxOf(DateTime t) {
+          final m = t.difference(dayStart).inMinutes.clamp(0, 24 * 60);
+          return m / totalMin * width;
+        }
+
+        return SizedBox(
+          height: kTlStripHeight,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: 0.4,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
                   ),
                 ),
               ),
-            const SizedBox(width: 6),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 16,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-      ),
+              for (final e in entries)
+                () {
+                  final left = dxOf(e.startAt);
+                  final right = dxOf(e.endAt ?? now);
+                  final w = (right - left).clamp(2.0, width);
+                  final color = e.activityId == unassignedActivityId
+                      ? const Color(0xffa1a1aa)
+                      : Color(e.activityColorSnapshot ?? 0xff10b981);
+                  return Positioned(
+                    left: left,
+                    top: 3,
+                    width: w,
+                    height: kTlStripHeight - 6,
+                    child: GestureDetector(
+                      onTap: () => onEntryTap(e),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                  );
+                }(),
+              // 现在线：仅当查看的是今天才有意义（历史/未来日不显示，
+              // 否则会画在 0 点或 24 点边界上，读作"这一天结束了"）。
+              if (isToday)
+                Positioned(
+                  left: (dxOf(now) - 0.75).clamp(0.0, width - 1.5),
+                  top: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 1.5,
+                    color: const Color(0xfff43f5e),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

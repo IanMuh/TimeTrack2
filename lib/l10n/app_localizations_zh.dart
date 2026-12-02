@@ -1274,43 +1274,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tlAuto => '自动';
 
   @override
-  String get tlMerged => '已合并';
-
-  @override
   String get tlRunningTag => '进行中';
-
-  @override
-  String get tlContinueNext => '延续至次日';
 
   @override
   String get tlFutureBanner => '未来日期暂无记录——这是正常状态，开始记录后这里会显示条目。';
 
   @override
-  String get tlLegendAuto => '自动';
-
-  @override
-  String get tlLegendUnassigned => '未分配';
-
-  @override
-  String get tlLegendContinue => '延续次日';
-
-  @override
-  String get tlZoom => '缩放';
-
-  @override
-  String get tlSegments => '分段/日';
-
-  @override
   String get tlNow => '现在';
-
-  @override
-  String get tlAxisTab => '时间轴';
-
-  @override
-  String get tlStripTab => '比例条';
-
-  @override
-  String get tlGroupEntries => '条';
 
   @override
   String get tlLogsEmpty => '暂无操作日志';
@@ -1319,6 +1289,38 @@ class AppLocalizationsZh extends AppLocalizations {
   String tlEntriesCount(Object n) {
     return '$n 条记录';
   }
+
+  @override
+  String get tlIdleSummary => '空闲';
+
+  @override
+  String tlIdleGap(String duration) {
+    return '空闲 $duration';
+  }
+
+  @override
+  String get tlIdleFill => '补记';
+
+  @override
+  String get tlDensityCompact => '紧凑';
+
+  @override
+  String get tlDensityProportional => '比例';
+
+  @override
+  String get tlDensity => '密度';
+
+  @override
+  String get tlCollapseDay => '折叠';
+
+  @override
+  String get tlExpandDay => '展开';
+
+  @override
+  String get tlCollapseAll => '全部折叠';
+
+  @override
+  String get tlExpandAll => '全部展开';
 
   @override
   String get tlSplitPickTime => '选择拆分时刻';
