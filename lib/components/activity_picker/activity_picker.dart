@@ -29,7 +29,7 @@ class ActivityPickerModel {
     required this.categories,
     required this.descendantsOf,
     required this.childrenByParent,
-    required this.ancestorChain,
+    required this.categoryNameChain,
     required this.primaryCategoryIdByActivity,
     required this.categoryIdsByActivity,
   });
@@ -47,9 +47,11 @@ class ActivityPickerModel {
   /// 父分类 id（根 = null）→ 直接子分类列表（保持 sortOrder 顺序）。
   final Map<String?, List<ActivityCategory>> childrenByParent;
 
-  /// 分类 id → 祖先链路径（从根到**自身**的名字，如 `工作 / 项目A /
-  /// 前端`）；单根分类仅含自身；供深 > 3 层的扁平路径呈现与筛选标签。
-  final Map<String, List<String>> ancestorChain;
+  /// 分类 id → **完整路径名链**（根 → **自身**，如 `['工作','项目A','前端']`）。
+  ///
+  /// ⚠️ 是**名字**不是 id：直接喂 `CategoryStore.ancestorChains`（id 链、且
+  /// 不含自身）会把 UUID 渲染成路径文案——请用 `categoryNameChains`。
+  final Map<String, List<String>> categoryNameChain;
 
   /// 活动 id → 主分类 id（可能为 null=无分类，归入"未分类"）。
   final Map<String, String?> primaryCategoryIdByActivity;

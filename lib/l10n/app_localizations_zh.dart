@@ -291,55 +291,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stats => '统计';
 
   @override
-  String statsSubtitle(Object range) {
-    return '统计范围：$range';
-  }
-
-  @override
-  String get todayLabel => '今天';
-
-  @override
-  String get yesterday => '昨天';
-
-  @override
-  String get lastWeek => '上周';
-
-  @override
-  String get customDay => '自定义';
-
-  @override
-  String get statsDimension => '统计维度';
-
-  @override
-  String get activityDimension => '按活动';
-
-  @override
-  String get primaryCategoryDimension => '按主分类';
-
-  @override
-  String get durationBucketDimension => '按时长区间';
-
-  @override
-  String get categoryDurationDimension => '分类×时长';
-
-  @override
-  String get dailyTotal => '每日总计';
-
-  @override
-  String get dailyTotalHint => '范围内逐日累计时长';
-
-  @override
-  String distributionChartTitle(Object range) {
-    return '$range 时间分布';
-  }
-
-  @override
-  String get activityColorLegend => '颜色对应活动';
-
-  @override
-  String get statsCountTimes => ' 次';
-
-  @override
   String get settings => '设置';
 
   @override
@@ -1413,10 +1364,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get logSync => '同步';
 
   @override
-  String get stRangeToday => '今天';
+  String get stRangeLast7Days => '近 7 天';
 
   @override
-  String get stRangeYesterday => '昨天';
+  String get stRangeThisMonth => '本月';
 
   @override
   String get stRangeThisWeek => '本周';
@@ -1426,21 +1377,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stRangeCustom => '自定义';
-
-  @override
-  String get stDimActivity => '活动';
-
-  @override
-  String get stDimTree => '主分类 · 树聚合';
-
-  @override
-  String get stDimBucket => '时长区间';
-
-  @override
-  String get stDimCross => '分类 × 时长';
-
-  @override
-  String get stFilterTitle => '分类筛选';
 
   @override
   String get stFilterAll => '全选';
@@ -1454,7 +1390,22 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get stFilterDrillHint => '点击分类行可加入筛选';
+  String get stSelectionTitle => '分类与事项';
+
+  @override
+  String get stSelectionHint => '勾选事项单独成片，只勾分类则按分类归并';
+
+  @override
+  String get unitHour => '小时';
+
+  @override
+  String get unitMinute => '分钟';
+
+  @override
+  String get stSelectionEmpty => '未选择任何分类或事项';
+
+  @override
+  String get stSelectionEmptyHint => '在左侧勾选要纳入统计的分类或事项';
 
   @override
   String get stTotal => '总计';
@@ -1500,23 +1451,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stEmptyHint => '记录几天后，这里会呈现你的时间去向';
-
-  @override
-  String get stBucketShort => '<30 分';
-
-  @override
-  String get stBucketMedium => '30 分–1 时';
-
-  @override
-  String get stBucketLong => '1–3 时';
-
-  @override
-  String get stBucketXl => '3 时以上';
-
-  @override
-  String stCountShort(Object n) {
-    return '$n 次';
-  }
 
   @override
   String get stPickStart => '选择开始日期';

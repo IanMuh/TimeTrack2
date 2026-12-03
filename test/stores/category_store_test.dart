@@ -76,6 +76,37 @@ void main() {
       expect(h.store.categoryById[root.id]?.name, '工作');
     });
 
+    test('categoryPaths：名字路径（含自身），不是 id 链', () async {
+      final root = (await h.store.createCategory(name: '生活', color: 0))
+          .requireValue();
+      final child = (await h.store.createCategory(
+        name: '休息',
+        color: 0,
+        parentId: root.id,
+      )).requireValue();
+      final grand = (await h.store.createCategory(
+        name: '小憩',
+        color: 0,
+        parentId: child.id,
+      )).requireValue();
+      await h.settleCache();
+
+      // 回归：UI 曾直接把 ancestorChains（id 链、不含自身）join 成路径，
+      // 界面上出现一串 UUID。这里锁死两者的语义边界。
+      expect(h.store.categoryPaths[root.id], '生活');
+      expect(h.store.categoryPaths[child.id], '生活 / 休息');
+      expect(h.store.categoryPaths[grand.id], '生活 / 休息 / 小憩');
+      expect(h.store.categoryNameChains[grand.id], ['生活', '休息', '小憩']);
+      // id 链语义不变：根 → 父，不含自身。
+      expect(h.store.ancestorChains[grand.id], [root.id, child.id]);
+      // 路径里绝不能混入主键。
+      for (final path in h.store.categoryPaths.values) {
+        expect(path, isNot(contains(root.id)));
+        expect(path, isNot(contains(child.id)));
+        expect(path, isNot(contains(grand.id)));
+      }
+    });
+
     test('createCategory：dataRevision 递增', () async {
       final before = h.revision.value;
       await h.store.createCategory(name: 'X', color: 0);

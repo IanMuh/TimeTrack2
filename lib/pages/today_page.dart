@@ -4,8 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
-import '../components/controls.dart' show AppCheckbox;
 import '../components/page_frame.dart';
+import '../components/selection_tree.dart';
 import '../components/share_pie_chart.dart';
 import '../components/state_views.dart';
 import '../components/tnum_text.dart';
@@ -21,6 +21,7 @@ import '../utils/result.dart';
 import '../utils/time_format.dart';
 import '../viewmodels/activity_category.dart';
 import '../viewmodels/profile_settings.dart';
+import '../viewmodels/selection_tree.dart';
 import '../viewmodels/time_entry.dart';
 
 /// 今日页（契约 §4.2）——任意日期查看 + 活动数指标 + 分类选择 + 占比饼图。
@@ -123,30 +124,28 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   /// 一条记录归属的根节点键（无分类 → 未分配节点）。
   String _rootKeyOf(TimeEntry e) {
     final root = _rootById(_primaryOf(e.activityId));
-    return root == null ? _kUnassigned : '$_kCategory$root';
+    return root == null
+        ? selectionUnassignedKey
+        : selectionCategoryKey(root);
   }
 
-  static const String _kUnassigned = 'unassigned';
-  static const String _kCategory = 'cat:';
-  static const String _kActivity = 'act:';
-
   /// 当日分类树（只含有记录的节点）：根分类 → 当日活动。
-  List<_SelNode> _buildTree(List<TimeEntry> entries, DateTime now) {
-    final roots = <String, Map<String, _SelNode>>{};
+  List<SelectionNode> _buildTree(List<TimeEntry> entries, DateTime now) {
+    final roots = <String, Map<String, SelectionNode>>{};
     final rootTotals = <String, Duration>{};
-    final unassignedActivities = <String, _SelNode>{};
+    final unassignedActivities = <String, SelectionNode>{};
     var unassignedTotal = Duration.zero;
     for (final e in entries) {
       final d = _entryClamp(e, _day, now);
       final key = _rootKeyOf(e);
-      final node = _SelNode(
-        key: '$_kActivity${e.activityId}',
+      final node = SelectionNode(
+        key: selectionActivityKey(e.activityId),
         label: e.activityNameSnapshot,
         color: e.activityColorSnapshot,
         duration: d,
         activityId: e.activityId,
       );
-      if (key == _kUnassigned) {
+      if (key == selectionUnassignedKey) {
         unassignedTotal += d;
         final cur = unassignedActivities[e.activityId];
         unassignedActivities[e.activityId] = cur == null ? node : cur.plus(d);
@@ -157,13 +156,13 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       inner[e.activityId] = cur == null ? node : cur.plus(d);
       rootTotals[key] = (rootTotals[key] ?? Duration.zero) + d;
     }
-    final out = <_SelNode>[];
+    final out = <SelectionNode>[];
     for (final entry in roots.entries) {
       final children = entry.value.values.toList()
         ..sort((a, b) => b.duration.compareTo(a.duration));
-      final id = entry.key.substring(_kCategory.length);
+      final id = entry.key.substring(selectionCategoryKey('').length);
       out.add(
-        _SelNode(
+        SelectionNode(
           key: entry.key,
           label: _categories.categoryById[id]?.name ?? '',
           color: _categories.categoryById[id]?.color,
@@ -178,8 +177,8 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       final children = unassignedActivities.values.toList()
         ..sort((a, b) => b.duration.compareTo(a.duration));
       out.add(
-        _SelNode(
-          key: _kUnassigned,
+        SelectionNode(
+          key: selectionUnassignedKey,
           label: l10n.unassignedActivity,
           color: 0xffa1a1aa,
           duration: unassignedTotal,
@@ -191,7 +190,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   }
 
   /// 默认全选 = 全部根节点键。
-  Set<String> _defaultSelection(List<_SelNode> tree) => {
+  Set<String> _defaultSelection(List<SelectionNode> tree) => {
     for (final n in tree) n.key,
   };
 
@@ -215,7 +214,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       final d = _entryClamp(e, clipStart, now);
       // 跨日扩展的条目在本日无有效时长（如只在次日有交集）→ 不计入。
       if (d == Duration.zero) continue;
-      final actKey = '$_kActivity${e.activityId}';
+      final actKey = selectionActivityKey(e.activityId);
       final rootKey = _rootKeyOf(e);
       final String key;
       if (selection.contains(actKey)) {
@@ -230,17 +229,20 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       if (!labels.containsKey(key)) {
         labels[key] = key == actKey
             ? e.activityNameSnapshot
-            : key == _kUnassigned
+            : key == selectionUnassignedKey
             ? l10n.unassignedActivity
             : _categories
-                      .categoryById[key.substring(_kCategory.length)]
+                      .categoryById[
+                          key.substring(selectionCategoryKey('').length)]
                       ?.name ??
                   '';
         colors[key] = key == actKey
             ? e.activityColorSnapshot
-            : key == _kUnassigned
+            : key == selectionUnassignedKey
             ? 0xffa1a1aa
-            : _categories.categoryById[key.substring(_kCategory.length)]?.color;
+            : _categories
+                .categoryById[key.substring(selectionCategoryKey('').length)]
+                ?.color;
       }
     }
     final sorted = sums.entries.toList()
@@ -267,7 +269,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   // 选择动作
   // ---------------------------------------------------------------------------
 
-  void _toggle(List<_SelNode> tree, String key) {
+  void _toggle(List<SelectionNode> tree, String key) {
     setState(() {
       final current = _selection ?? _defaultSelection(tree);
       final next = {...current};
@@ -276,7 +278,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     });
   }
 
-  void _selectAll(List<_SelNode> tree) {
+  void _selectAll(List<SelectionNode> tree) {
     setState(() => _selection = _defaultSelection(tree));
   }
 
@@ -331,7 +333,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
 
   /// 「＋ 添加指标」弹层：内置三项 + 分类树 + 活动列表。
   Future<void> _showAddMetricSheet(
-    List<_SelNode> tree,
+    List<SelectionNode> tree,
     List<PinnedMetric> pinned,
   ) async {
     final current = pinned.isEmpty
@@ -464,7 +466,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
           );
 
     final previewEntries = entries.where((e) {
-      final actKey = '$_kActivity${e.activityId}';
+      final actKey = selectionActivityKey(e.activityId);
       return selection.contains(actKey) || selection.contains(_rootKeyOf(e));
     }).toList()..sort((a, b) => a.startAt.compareTo(b.startAt));
 
@@ -587,37 +589,6 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       ),
     );
   }
-}
-
-/// 选择树节点（页面计算、选择区消费的纯数据）。
-class _SelNode {
-  const _SelNode({
-    required this.key,
-    required this.label,
-    required this.color,
-    required this.duration,
-    this.activityId,
-    this.children = const [],
-  });
-
-  final String key;
-  final String label;
-  final int? color;
-  final Duration duration;
-
-  /// 叶子节点（活动）对应的活动 id；根分类节点为 null。
-  final String? activityId;
-
-  final List<_SelNode> children;
-
-  _SelNode plus(Duration d) => _SelNode(
-    key: key,
-    label: label,
-    color: color,
-    duration: duration + d,
-    activityId: activityId,
-    children: children,
-  );
 }
 
 /// 切片结果：百分比图数据 + 活动数 + 每个节点自身的时长。
@@ -801,7 +772,7 @@ class _AddMetricSheet extends StatelessWidget {
   final AppLocalizations l10n;
 
   /// 当日分类树（根分类 → 当日活动），作为可选项的主要来源。
-  final List<_SelNode> tree;
+  final List<SelectionNode> tree;
   final CategoryStore categories;
   final Set<String> knownActivityIds;
   final Set<String> takenKeys;
@@ -905,11 +876,9 @@ class _AddMetricSheet extends StatelessWidget {
     );
   }
 
-  /// 分类的祖先链路径（如「工作 / 项目A」），单层分类只返回自身名。
-  String _pathOf(ActivityCategory category) {
-    final chain = categories.ancestorChains[category.id] ?? const <String>[];
-    return chain.length > 1 ? chain.join(' / ') : category.name;
-  }
+  /// 分类的完整路径（如「工作 / 项目A」），单层分类只返回自身名。
+  String _pathOf(ActivityCategory category) =>
+      categories.categoryPaths[category.id] ?? category.name;
 }
 
 /// 「＋ 添加指标」卡片：虚线边框，与指标卡同尺寸。
@@ -1078,7 +1047,7 @@ class _SliceArea extends StatelessWidget {
   });
 
   final AppLocalizations l10n;
-  final List<_SelNode> tree;
+  final List<SelectionNode> tree;
   final Set<String> selection;
   final Set<String> collapsed;
   final List<(String, Color, Duration)> slices;
@@ -1098,19 +1067,22 @@ class _SliceArea extends StatelessWidget {
         // 树卡与饼图卡都按 flex 分配（此前树固定 240、饼图吃剩余，窗口
         // 变宽时只有饼图长大）。低于 640 时上下堆叠并把高度交给内容。
         final side = c.maxWidth >= 640;
+        Widget buildTree({required bool fill}) => SelectionTree(
+              title: l10n.todaySelectionTitle,
+              nodes: tree,
+              selection: selection,
+              collapsed: collapsed,
+              onToggle: onToggle,
+              onToggleExpand: onToggleExpand,
+              onAll: onAll,
+              onNone: onNone,
+              allLabel: l10n.stFilterAll,
+              noneLabel: l10n.stFilterNone,
+              fillHeight: fill,
+            );
         final treeCard = SizedBox(
           height: side ? blockHeight : null,
-          child: _SelectionTree(
-            l10n: l10n,
-            tree: tree,
-            selection: selection,
-            collapsed: collapsed,
-            onToggle: onToggle,
-            onToggleExpand: onToggleExpand,
-            onAll: onAll,
-            onNone: onNone,
-            fillHeight: side,
-          ),
+          child: buildTree(fill: side),
         );
         final pieCard = SizedBox(
           height: side ? blockHeight : null,
@@ -1133,16 +1105,7 @@ class _SliceArea extends StatelessWidget {
         if (!side) {
           return Column(
             children: [
-              _SelectionTree(
-                l10n: l10n,
-                tree: tree,
-                selection: selection,
-                collapsed: collapsed,
-                onToggle: onToggle,
-                onToggleExpand: onToggleExpand,
-                onAll: onAll,
-                onNone: onNone,
-              ),
+              buildTree(fill: false),
               const SizedBox(height: AppSpacing.lg),
               _Card(
                 title: l10n.todayShareChart,
@@ -1181,207 +1144,6 @@ class _SliceArea extends StatelessWidget {
 }
 
 /// 分类选择树卡（根分类 → 当日活动；默认全选）。
-class _SelectionTree extends StatelessWidget {
-  const _SelectionTree({
-    required this.l10n,
-    required this.tree,
-    required this.selection,
-    required this.collapsed,
-    required this.onToggle,
-    required this.onToggleExpand,
-    required this.onAll,
-    required this.onNone,
-    this.fillHeight = false,
-  });
-
-  final AppLocalizations l10n;
-  final List<_SelNode> tree;
-  final Set<String> selection;
-  final Set<String> collapsed;
-  final ValueChanged<String> onToggle;
-  final ValueChanged<String> onToggleExpand;
-  final VoidCallback onAll;
-  final VoidCallback onNone;
-
-  /// true = 卡片已被外层定高，列表区用 Expanded 吃满剩余高度（表头固定）；
-  /// false = 高度不受限（窄档堆叠），列表区退回 320 上限的独立滚动区。
-  /// 两者不能用同一套弹性布局：无界高度里放 Expanded 会直接触发
-  /// "non-zero flex but incoming height constraints are unbounded"。
-  final bool fillHeight;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final list = SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final node in tree) ...[
-            _TreeRow(
-              node: node,
-              depth: 0,
-              selected: selection.contains(node.key),
-              expandable: node.children.isNotEmpty,
-              expanded: !collapsed.contains(node.key),
-              onToggle: () => onToggle(node.key),
-              onToggleExpand: () => onToggleExpand(node.key),
-            ),
-            if (node.children.isNotEmpty && !collapsed.contains(node.key))
-              for (final child in node.children)
-                _TreeRow(
-                  node: child,
-                  depth: 1,
-                  selected: selection.contains(child.key),
-                  expandable: false,
-                  expanded: false,
-                  onToggle: () => onToggle(child.key),
-                  onToggleExpand: () {},
-                ),
-          ],
-        ],
-      ),
-    );
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: scheme.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.todaySelectionTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: onAll,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
-                child: Text(
-                  l10n.stFilterAll,
-                  style: const TextStyle(fontSize: 11.5),
-                ),
-              ),
-              TextButton(
-                onPressed: onNone,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
-                child: Text(
-                  l10n.stFilterNone,
-                  style: const TextStyle(fontSize: 11.5),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          if (fillHeight)
-            Expanded(child: list)
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: list,
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TreeRow extends StatelessWidget {
-  const _TreeRow({
-    required this.node,
-    required this.depth,
-    required this.selected,
-    required this.expandable,
-    required this.expanded,
-    required this.onToggle,
-    required this.onToggleExpand,
-  });
-
-  final _SelNode node;
-  final int depth;
-  final bool selected;
-  final bool expandable;
-  final bool expanded;
-  final VoidCallback onToggle;
-  final VoidCallback onToggleExpand;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final dot = node.color == null
-        ? const Color(0xffa1a1aa)
-        : Color(node.color!);
-    return InkWell(
-      // 有子节点的行：点行 = 展开/收起（勾选走复选框）；叶子行点行 = 切换选中。
-      onTap: expandable ? onToggleExpand : onToggle,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(4 + depth * 16.0, 3, 4, 3),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 16,
-              child: expandable
-                  ? InkWell(
-                      onTap: onToggleExpand,
-                      child: Icon(
-                        expanded
-                            ? Icons.keyboard_arrow_down_rounded
-                            : Icons.keyboard_arrow_right_rounded,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    )
-                  : null,
-            ),
-            AppCheckbox(
-              checked: selected,
-              size: 16,
-              onChanged: (_) => onToggle(),
-            ),
-            const SizedBox(width: 7),
-            ActivityColorDot(dot, size: 9, ringWidth: 0),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                node.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  // 根分类 14 / 子活动 13：12.5 在 1440 宽页面上偏小。
-                  fontSize: depth == 0 ? 14 : 13,
-                  fontWeight: depth == 0 ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-            TnumText(
-              formatHms(node.duration),
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 通用卡（标题 + 内容），与统计页图表卡同一样式。
 ///
 /// [fillHeight] = true 时内容区 Expanded 吃满剩余高度（卡片被外层定高时，

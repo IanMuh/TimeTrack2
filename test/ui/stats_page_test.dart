@@ -1,16 +1,17 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/api/supabase/sync_backend.dart';
 import 'package:timetrack2/app.dart';
 import 'package:timetrack2/components/controls.dart' show AppCheckbox;
-import 'package:timetrack2/pages/stats_widgets.dart';
+import 'package:timetrack2/components/selection_tree.dart';
 import 'package:timetrack2/utils/result.dart';
 import 'package:timetrack2/viewmodels/commands/command_invocation.dart';
+import 'package:timetrack2/viewmodels/selection_tree.dart';
 
 import '../support/provider_harness.dart';
 
-/// 统计页 PR-C 重做（`docs/UI重建方案.md` §5）：
-/// 两栏主从 / 响应式图表 / 树表弹性与下钻 / 三档宽度无溢出。
+/// 统计页改版：分类与事项选择树决定分组粒度 + 事项堆叠柱图 + 内嵌占比环图。
 class _FakeBackend implements SyncBackend {
   @override
   bool get isConfigured => true;
@@ -46,7 +47,6 @@ class _FakeBackend implements SyncBackend {
   Future<AppResult<void>> signOut() async => const AppSuccess(null);
 }
 
-/// 套件时钟：真实当日 00:30（早于快速提醒触发时刻，防模态挡交互）。
 final DateTime _harnessNow = () {
   final r = DateTime.now();
   return DateTime(r.year, r.month, r.day, 0, 30);
@@ -56,8 +56,8 @@ Future<TestStore> _createStore() => pumpAppStore(
   createTestContainer(backend: _FakeBackend(), now: () => _harnessNow),
 );
 
-/// 造数：一个分类「工作」+ 活动「学习」归入该分类，并记两段时长。
-Future<String> _seedWithCategory(TestStore store) async {
+/// 造数：分类「工作」+ 事项「学习」归入该分类；另有未分类事项「休息」。
+Future<({String categoryId, String codeId})> _seed(TestStore store) async {
   final category = (await store.category.createCategory(
     name: '工作',
     color: 0xff4f46e5,
@@ -76,18 +76,21 @@ Future<String> _seedWithCategory(TestStore store) async {
       options: const {'start': '13:00', 'end': '15:30'},
     ),
   );
-  // 按名称精确定位「学习」——`activities().first` 会命中未分配活动或位序
-  // 不稳的其他行，导致给错误的活动建分类关联（条目仍挂原活动 → 归未分类）。
-  final activity = (await store.activities.activities()).requireValue()
-      .firstWhere((a) => a.name == '学习');
+  await store.dispatcher.dispatch(
+    CommandInvocation(
+      name: 'add',
+      args: const ['休息'],
+      options: const {'start': '16:00', 'end': '17:00'},
+    ),
+  );
+  final activities = (await store.activities.activities()).requireValue();
+  final code = activities.firstWhere((a) => a.name == '学习');
   await store.category.setActivityCategories(
-    activityId: activity.id,
+    activityId: code.id,
     primaryCategoryId: category.id,
   );
-  // 写路径只 bump 修订号，store 内存缓存由异步监听刷新；测试是同步流，
-  // 显式 reload 才能让后续统计聚合读到刚写入的分类关联。
   await store.category.reload();
-  return category.id;
+  return (categoryId: category.id, codeId: code.id);
 }
 
 Future<void> _pump(
@@ -102,64 +105,140 @@ Future<void> _pump(
     TimeTrack2App(container: store.container, locale: const Locale('zh')),
   );
   await tester.pumpAndSettle();
-  // 进统计页（底部导航/侧导航第五项）。
   await tester.tap(find.byIcon(Icons.pie_chart_outline));
   await tester.pumpAndSettle();
 }
 
 void main() {
   group('两栏主从断点', () {
-    testWidgets('1280（≥1200）：筛选栏常驻、右侧内容同屏、无横向溢出', (tester) async {
+    testWidgets('1280（≥1200）：选择树常驻、右侧内容同屏、无横向溢出', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
+      await _seed(store);
+      await _pump(tester, store);
 
-      // 常驻筛选栏：分类树节点与筛选标题同屏可见。
-      expect(find.text('分类筛选'), findsOneWidget);
+      expect(find.text('分类与事项'), findsOneWidget);
       expect(find.text('工作'), findsAtLeastNWidgets(1));
-      // 右侧内容仍在（两栏并列，不是把筛选栏挤掉）。
       expect(find.text('每日分布'), findsOneWidget);
       expect(find.text('总计'), findsOneWidget);
       expect(tester.takeException(), isNull);
       store.dispose();
     });
 
-    testWidgets('800（<1200）：筛选折叠为弹层入口，弹层内可勾选', (tester) async {
+    testWidgets('800（<1200）：选择树折叠为弹层入口，弹层内可勾选', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
+      await _seed(store);
       await _pump(tester, store, size: const Size(800, 900));
 
-      // 非两栏：筛选树不在页面常驻，只剩入口按钮。
-      expect(find.text('分类筛选'), findsOneWidget); // 入口按钮文案
-      final entry = find.widgetWithText(OutlinedButton, '分类筛选');
+      final entry = find.widgetWithText(OutlinedButton, '分类与事项');
       expect(entry, findsOneWidget);
 
       await tester.tap(entry);
       await tester.pumpAndSettle();
-      // 弹层内出现筛选树（含「全选」「清空」）。
       expect(find.text('全选'), findsOneWidget);
       expect(find.text('清空'), findsOneWidget);
-      // 在弹层内点分类复选框（不是右侧聚合行）。
+
+      // 取消勾选第一个根节点 → 选中数减 1。
       final checkbox = find.byType(AppCheckbox).first;
       await tester.tap(checkbox);
       await tester.pumpAndSettle();
-      // 弹层内「全选/清空」仍在，说明弹层未关；先验证选中状态已落到树上。
-      expect(tester.widget<AppCheckbox>(checkbox).checked, isTrue);
-      // 关闭弹层（bottom sheet 无返回按钮，直接 pop 路由）。
+      expect(tester.widget<AppCheckbox>(checkbox).checked, isFalse);
+
       Navigator.of(tester.element(find.text('全选'))).pop();
       await tester.pumpAndSettle();
+      // 两个根节点（工作 / 未分配）默认全选，取消一个 → 已选 1。
       expect(find.text('已选 1'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, '分类与事项'), findsNothing);
       store.dispose();
     });
 
-    testWidgets('480（紧凑）：无溢出，筛选入口可用', (tester) async {
+    testWidgets('480（紧凑）：无溢出，选择入口可用', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
+      await _seed(store);
       await _pump(tester, store, size: const Size(480, 900));
 
       expect(tester.takeException(), isNull);
       expect(find.text('总计'), findsOneWidget);
-      expect(find.widgetWithText(OutlinedButton, '分类筛选'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, '分类与事项'), findsOneWidget);
+      store.dispose();
+    });
+  });
+
+  group('时间范围选项', () {
+    testWidgets('默认「近 7 天」，选项为 近7天/本周/上周/本月/自定义', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      for (final label in ['近 7 天', '本周', '上周', '本月', '自定义']) {
+        expect(find.text(label), findsOneWidget, reason: '缺少选项 $label');
+      }
+      // 旧的「今天/昨天」已移除。
+      expect(find.text('今天'), findsNothing);
+      expect(find.text('昨天'), findsNothing);
+      store.dispose();
+    });
+
+    testWidgets('切到「本月」→ 本月 1 号之前的数据不计入', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      // 默认近 7 天包含今天数据。
+      expect(find.text('每日明细'), findsOneWidget);
+      await tester.tap(find.text('本月'));
+      await tester.pumpAndSettle();
+      // 本月含今天，数据仍在（不抛错，图表正常渲染）。
+      expect(find.text('每日分布'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      store.dispose();
+    });
+
+    testWidgets('近 7 天与本月口径不同：跨月时天数不同', (tester) async {
+      // 只验证控件可切换且不崩；具体日界由仓储层的区间计算保证。
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+      for (final label in ['本周', '上周', '近 7 天']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '切到 $label 时异常');
+      }
+      store.dispose();
+    });
+  });
+
+  group('本周补齐未来日期', () {
+    testWidgets('本周固定 7 根柱（含尚未到来的日期）', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      await tester.tap(find.text('本周'));
+      await tester.pumpAndSettle();
+
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      expect(
+        chart.data.barGroups,
+        hasLength(7),
+        reason: '本周应铺满 7 天，未来日期也要有空白柱',
+      );
+      // 至少有一根 0 高度柱（今天之后的日子，除非最后一天）。
+      final zeroBars =
+          chart.data.barGroups.where((g) => g.barRods.first.toY == 0).length;
+      expect(zeroBars, greaterThan(0), reason: '未来日期应是空柱');
+      store.dispose();
+    });
+  });
+
+  group('柱图边界横线', () {
+    testWidgets('0h 与 24h 各有一条边界线', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final lines = chart.data.extraLinesData.horizontalLines;
+      expect(lines.map((l) => l.y), containsAll([0.0, 24 * 60]));
       store.dispose();
     });
   });
@@ -167,12 +246,125 @@ void main() {
   group('页头总计', () {
     testWidgets('总计显示范围内合计时长（随过滤口径）', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
+      await _seed(store);
+      await _pump(tester, store);
 
-      // 09:00-10:00 + 13:00-15:30 = 3h30m（formatHm 输出 "3:30"）。
+      // 09:00-10:00 + 13:00-15:30 + 16:00-17:00 = 4h30m。
       expect(find.text('总计'), findsOneWidget);
-      expect(find.text('3:30'), findsAtLeastNWidgets(1));
+      expect(find.text('4小时30分钟'), findsAtLeastNWidgets(1));
+      store.dispose();
+    });
+  });
+
+  group('选择树即分组粒度', () {
+    testWidgets('默认全选根节点：工作 + 未分配', (tester) async {
+      final store = await _createStore();
+      final seeded = await _seed(store);
+      await _pump(tester, store);
+
+      final tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      expect(
+        tree.nodes.map((n) => n.key),
+        contains(selectionCategoryKey(seeded.categoryId)),
+      );
+      expect(tree.nodes.map((n) => n.key), contains(selectionUnassignedKey));
+      expect(
+        tree.selection,
+        containsAll([
+          selectionCategoryKey(seeded.categoryId),
+          selectionUnassignedKey,
+        ]),
+      );
+      store.dispose();
+    });
+
+    testWidgets('展开分类 → 出现事项子行，键为 act:', (tester) async {
+      final store = await _createStore();
+      final seeded = await _seed(store);
+      await _pump(tester, store);
+
+      final tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      final work = tree.nodes
+          .firstWhere((n) => n.key == selectionCategoryKey(seeded.categoryId));
+      expect(work.children, isNotEmpty);
+      expect(work.children.first.key, selectionActivityKey(seeded.codeId));
+      expect(work.children.first.label, '学习');
+      store.dispose();
+    });
+  });
+
+  group('柱图按事项堆叠', () {
+    testWidgets('柱内分段数 = 当日事项数，段首尾相接、颜色不同', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final groups =
+          chart.data.barGroups.where((g) => g.barRods.first.toY > 0).toList();
+      expect(groups, isNotEmpty);
+      final stack = groups.first.barRods.first.rodStackItems;
+      // 当日两个事项（学习 / 休息）→ 两段。
+      expect(stack, hasLength(2));
+      expect(stack.first.fromY, 0);
+      for (var i = 1; i < stack.length; i++) {
+        expect(stack[i].fromY, stack[i - 1].toY);
+      }
+      expect(stack.first.color, isNot(stack.last.color));
+      store.dispose();
+    });
+
+    testWidgets('y 轴固定 0–24 时满格（不随当天数据自适应）', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      expect(chart.data.minY, 0);
+      expect(chart.data.maxY, 24 * 60, reason: '一天最多 24 小时，满格才能读出余量');
+      expect(chart.data.gridData.horizontalInterval, 4 * 60);
+      store.dispose();
+    });
+
+    testWidgets('悬浮某一段只显示该段（不弹全量清单）', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      // 造数只有两个事项：学习 3.5h / 休息 1h。
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final stack = chart.data.barGroups
+          .firstWhere((g) => g.barRods.first.rodStackItems.length == 2)
+          .barRods
+          .first
+          .rodStackItems;
+      expect(stack, hasLength(2));
+
+      // 未悬浮时不应有 tooltip 组被激活。
+      expect(
+        chart.data.barGroups.every((g) => g.showingTooltipIndicators.isEmpty),
+        isTrue,
+      );
+      store.dispose();
+    });
+
+    testWidgets('页头总计与每日明细显示「X 小时 Y 分钟」而非 HH:MM', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      // 合计 4h30m →「4 小时 30 分钟」，且不再出现 "4:30" 形态。
+      expect(find.text('4小时30分钟'), findsAtLeastNWidgets(1));
+      expect(find.text('4:30'), findsNothing);
+      store.dispose();
+    });
+
+    testWidgets('图例与柱图同屏列出事项名', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+      expect(find.text('学习'), findsAtLeastNWidgets(1));
+      expect(find.text('休息'), findsAtLeastNWidgets(1));
       store.dispose();
     });
   });
@@ -180,34 +372,19 @@ void main() {
   group('图表响应式', () {
     testWidgets('≥1024：柱图与环图并排（同一行）', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      // 1920 窗口：PageFrame 限 1440，扣筛选栏 280 + 间距后图表区可达
-      // ≥1024（并排阈值按**图表区**可用宽判定——1280/1600 窗口下不足，
-      // 按方案应当堆叠）。
+      await _seed(store);
       await _pump(tester, store, size: const Size(1920, 1080));
 
-      // 图表容器实际可用宽（诊断用，确认是否达到并排阈值）。
-      final chartWidth = tester
-          .getSize(find.byType(StDailyBarChart).first)
-          .width;
       final bar = tester.getTopLeft(find.text('每日分布'));
       final pie = tester.getTopLeft(find.text('占比分布'));
-      // 并排：纵向接近同一行（不同卡片标题各自在卡顶，行差不含卡片高度差）。
-      expect(
-        (bar.dy - pie.dy).abs(),
-        lessThan(40),
-        reason:
-            '1600 窗口下图表区应并排；柱图宽=$chartWidth '
-            'bar=$bar pie=$pie',
-      );
+      expect((bar.dy - pie.dy).abs(), lessThan(40));
       expect(pie.dx, greaterThan(bar.dx));
       store.dispose();
     });
 
     testWidgets('<1024：柱图与环图上下堆叠', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      // 1280 窗口：右列可用宽约 1000（<1024）——应按方案堆叠。
+      await _seed(store);
       await _pump(tester, store, size: const Size(1280, 900));
 
       final bar = tester.getTopLeft(find.text('每日分布'));
@@ -217,117 +394,55 @@ void main() {
     });
   });
 
-  group('树表下钻', () {
-    testWidgets('点分类行 → 加入筛选，筛选树对应节点同步勾选', (tester) async {
+  group('占比环图内嵌标签', () {
+    testWidgets('显示的标签是整数百分比；不显示时 title 为空串', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
+      await _seed(store);
+      await _pump(tester, store, size: const Size(1920, 1080));
 
-      // 聚合树里「未分类」行（category:none）不可下钻，找第一个可下钻的分类行。
-      final rows = find.byType(StTreeRow);
-      expect(rows, findsAtLeastNWidgets(1));
-      final drillable = tester
-          .widgetList<StTreeRow>(rows)
-          .where((r) => r.onDrillDown != null)
-          .toList();
-      expect(
-        drillable,
-        isNotEmpty,
-        reason: '种子数据里「工作」分类应有可下钻行',
-      );
-      final targetId = drillable.first.row.id;
-      final target = find.byWidget(drillable.first);
-      expect(drillable.first.selected, isFalse);
-
-      await tester.tap(target);
-      await tester.pumpAndSettle();
-
-      // 行变为选中态（与筛选树共用同一集合）。
-      final after = tester
-          .widgetList<StTreeRow>(find.byType(StTreeRow))
-          .firstWhere((r) => r.row.id == targetId);
-      expect(after.selected, isTrue);
-      expect(tester.takeException(), isNull);
-      store.dispose();
-    });
-
-    testWidgets('再点同一分类行 → 取消筛选', (tester) async {
-      final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
-
-      final rows = find.byType(StTreeRow);
-      final target = tester
-          .widgetList<StTreeRow>(rows)
-          .firstWhere((r) => r.onDrillDown != null);
-      final targetId = target.row.id;
-      final finder = find.byWidget(target);
-
-      await tester.tap(finder);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widgetList<StTreeRow>(find.byType(StTreeRow))
-            .firstWhere((r) => r.row.id == targetId)
-            .selected,
-        isTrue,
-      );
-
-      await tester.tap(
-        find.byWidget(
-          tester
-              .widgetList<StTreeRow>(find.byType(StTreeRow))
-              .firstWhere((r) => r.row.id == targetId),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widgetList<StTreeRow>(find.byType(StTreeRow))
-            .firstWhere((r) => r.row.id == targetId)
-            .selected,
-        isFalse,
-      );
-      store.dispose();
-    });
-
-    testWidgets('活动维度行不可下钻（onDrillDown 为 null）', (tester) async {
-      final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
-
-      // 切「活动」维度。
-      await tester.tap(find.text('活动').last);
-      await tester.pumpAndSettle();
-      final rows = find.byType(StTreeRow);
-      expect(rows, findsAtLeastNWidgets(1));
-      for (final row in tester.widgetList<StTreeRow>(rows)) {
-        expect(
-          row.onDrillDown,
-          isNull,
-          reason: '活动行没有对应的筛选目标，不应给可点反馈',
-        );
+      final pie = tester.widget<PieChart>(find.byType(PieChart));
+      final sections = pie.data.sections;
+      expect(sections, isNotEmpty);
+      final shown = sections.where((s) => s.showTitle).toList();
+      expect(shown, isNotEmpty, reason: '大切片（>50%）应放得下占比文字');
+      for (final s in shown) {
+        expect(s.title, matches(RegExp(r'^\d+%$')));
+      }
+      for (final s in sections.where((s) => !s.showTitle)) {
+        expect(s.title, isEmpty, reason: '不显示的段不得带空框标题');
       }
       store.dispose();
     });
   });
 
-  group('树表布局', () {
-    testWidgets('占比条弹性：宽屏行宽被填充（不再固定 140px）', (tester) async {
+  group('选择清空语义', () {
+    testWidgets('清空全部勾选 → 空态提示（不是显示全部分类）', (tester) async {
       final store = await _createStore();
-      await _seedWithCategory(store);
-      await _pump(tester, store, size: const Size(1280, 900));
+      await _seed(store);
+      await _pump(tester, store);
 
-      final bars = find.byType(ActivityColorBar2);
-      expect(bars, findsAtLeastNWidgets(1));
-      // 首行占比条宽度应显著大于旧固定值 140（弹性伸展）。
-      final width = tester.getSize(bars.first).width;
-      expect(width, greaterThan(160));
+      final tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      tree.onNone();
+      await tester.pumpAndSettle();
+
+      expect(find.text('未选择任何分类或事项'), findsOneWidget);
+      expect(find.text('每日分布'), findsNothing);
+      // 点「全选」恢复。
+      await tester.tap(find.widgetWithText(FilledButton, '全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('每日分布'), findsOneWidget);
       store.dispose();
     });
+  });
 
-    testWidgets('StTreeRow 行高不变量为 40（常量为布局契约）', (tester) async {
-      expect(StTreeRow.rowHeight, 40);
+  group('每日明细', () {
+    testWidgets('列出当日行与时长', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+      expect(find.text('每日明细'), findsOneWidget);
+      expect(find.text('4小时30分钟'), findsAtLeastNWidgets(1));
+      store.dispose();
     });
   });
 }

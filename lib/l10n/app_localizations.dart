@@ -626,96 +626,6 @@ abstract class AppLocalizations {
   /// **'统计'**
   String get stats;
 
-  /// No description provided for @statsSubtitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'统计范围：{range}'**
-  String statsSubtitle(Object range);
-
-  /// No description provided for @todayLabel.
-  ///
-  /// In zh, this message translates to:
-  /// **'今天'**
-  String get todayLabel;
-
-  /// No description provided for @yesterday.
-  ///
-  /// In zh, this message translates to:
-  /// **'昨天'**
-  String get yesterday;
-
-  /// No description provided for @lastWeek.
-  ///
-  /// In zh, this message translates to:
-  /// **'上周'**
-  String get lastWeek;
-
-  /// No description provided for @customDay.
-  ///
-  /// In zh, this message translates to:
-  /// **'自定义'**
-  String get customDay;
-
-  /// No description provided for @statsDimension.
-  ///
-  /// In zh, this message translates to:
-  /// **'统计维度'**
-  String get statsDimension;
-
-  /// No description provided for @activityDimension.
-  ///
-  /// In zh, this message translates to:
-  /// **'按活动'**
-  String get activityDimension;
-
-  /// No description provided for @primaryCategoryDimension.
-  ///
-  /// In zh, this message translates to:
-  /// **'按主分类'**
-  String get primaryCategoryDimension;
-
-  /// No description provided for @durationBucketDimension.
-  ///
-  /// In zh, this message translates to:
-  /// **'按时长区间'**
-  String get durationBucketDimension;
-
-  /// No description provided for @categoryDurationDimension.
-  ///
-  /// In zh, this message translates to:
-  /// **'分类×时长'**
-  String get categoryDurationDimension;
-
-  /// No description provided for @dailyTotal.
-  ///
-  /// In zh, this message translates to:
-  /// **'每日总计'**
-  String get dailyTotal;
-
-  /// No description provided for @dailyTotalHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'范围内逐日累计时长'**
-  String get dailyTotalHint;
-
-  /// No description provided for @distributionChartTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'{range} 时间分布'**
-  String distributionChartTitle(Object range);
-
-  /// No description provided for @activityColorLegend.
-  ///
-  /// In zh, this message translates to:
-  /// **'颜色对应活动'**
-  String get activityColorLegend;
-
-  /// No description provided for @statsCountTimes.
-  ///
-  /// In zh, this message translates to:
-  /// **' 次'**
-  String get statsCountTimes;
-
   /// No description provided for @settings.
   ///
   /// In zh, this message translates to:
@@ -2792,17 +2702,17 @@ abstract class AppLocalizations {
   /// **'同步'**
   String get logSync;
 
-  /// No description provided for @stRangeToday.
+  /// No description provided for @stRangeLast7Days.
   ///
   /// In zh, this message translates to:
-  /// **'今天'**
-  String get stRangeToday;
+  /// **'近 7 天'**
+  String get stRangeLast7Days;
 
-  /// No description provided for @stRangeYesterday.
+  /// No description provided for @stRangeThisMonth.
   ///
   /// In zh, this message translates to:
-  /// **'昨天'**
-  String get stRangeYesterday;
+  /// **'本月'**
+  String get stRangeThisMonth;
 
   /// No description provided for @stRangeThisWeek.
   ///
@@ -2822,36 +2732,6 @@ abstract class AppLocalizations {
   /// **'自定义'**
   String get stRangeCustom;
 
-  /// No description provided for @stDimActivity.
-  ///
-  /// In zh, this message translates to:
-  /// **'活动'**
-  String get stDimActivity;
-
-  /// No description provided for @stDimTree.
-  ///
-  /// In zh, this message translates to:
-  /// **'主分类 · 树聚合'**
-  String get stDimTree;
-
-  /// No description provided for @stDimBucket.
-  ///
-  /// In zh, this message translates to:
-  /// **'时长区间'**
-  String get stDimBucket;
-
-  /// No description provided for @stDimCross.
-  ///
-  /// In zh, this message translates to:
-  /// **'分类 × 时长'**
-  String get stDimCross;
-
-  /// No description provided for @stFilterTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'分类筛选'**
-  String get stFilterTitle;
-
   /// No description provided for @stFilterAll.
   ///
   /// In zh, this message translates to:
@@ -2870,11 +2750,41 @@ abstract class AppLocalizations {
   /// **'已选 {n}'**
   String stFilterSelected(int n);
 
-  /// No description provided for @stFilterDrillHint.
+  /// No description provided for @stSelectionTitle.
   ///
   /// In zh, this message translates to:
-  /// **'点击分类行可加入筛选'**
-  String get stFilterDrillHint;
+  /// **'分类与事项'**
+  String get stSelectionTitle;
+
+  /// No description provided for @stSelectionHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'勾选事项单独成片，只勾分类则按分类归并'**
+  String get stSelectionHint;
+
+  /// No description provided for @unitHour.
+  ///
+  /// In zh, this message translates to:
+  /// **'小时'**
+  String get unitHour;
+
+  /// No description provided for @unitMinute.
+  ///
+  /// In zh, this message translates to:
+  /// **'分钟'**
+  String get unitMinute;
+
+  /// No description provided for @stSelectionEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'未选择任何分类或事项'**
+  String get stSelectionEmpty;
+
+  /// No description provided for @stSelectionEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在左侧勾选要纳入统计的分类或事项'**
+  String get stSelectionEmptyHint;
 
   /// No description provided for @stTotal.
   ///
@@ -2965,36 +2875,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'记录几天后，这里会呈现你的时间去向'**
   String get stEmptyHint;
-
-  /// No description provided for @stBucketShort.
-  ///
-  /// In zh, this message translates to:
-  /// **'<30 分'**
-  String get stBucketShort;
-
-  /// No description provided for @stBucketMedium.
-  ///
-  /// In zh, this message translates to:
-  /// **'30 分–1 时'**
-  String get stBucketMedium;
-
-  /// No description provided for @stBucketLong.
-  ///
-  /// In zh, this message translates to:
-  /// **'1–3 时'**
-  String get stBucketLong;
-
-  /// No description provided for @stBucketXl.
-  ///
-  /// In zh, this message translates to:
-  /// **'3 时以上'**
-  String get stBucketXl;
-
-  /// No description provided for @stCountShort.
-  ///
-  /// In zh, this message translates to:
-  /// **'{n} 次'**
-  String stCountShort(Object n);
 
   /// No description provided for @stPickStart.
   ///

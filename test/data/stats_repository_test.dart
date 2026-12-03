@@ -8,6 +8,7 @@ import 'package:timetrack2/data/repositories/stats_repository.dart';
 import 'package:timetrack2/data/repositories/time_entry_repository.dart';
 import 'package:timetrack2/viewmodels/activity.dart';
 import 'package:timetrack2/viewmodels/activity_category.dart';
+import 'package:timetrack2/viewmodels/selection_tree.dart';
 import 'package:timetrack2/viewmodels/stats/stats_models.dart';
 
 /// 内存库测试环境（与 repositories_test 同模式）。
@@ -69,8 +70,6 @@ Future<void> seedEntry(
   required DateTime startAt,
   required DateTime endAt,
 }) async {
-  // 与 seedActivity/seedCategory 一致：补记失败（非法时间段/DB 异常）立即暴露
-  //（requireValue 抛 StateError），防失败被静默吞掉难以定位。
   (await h.entries.createManualEntry(
     activityId: activityId,
     startAt: startAt,
@@ -88,8 +87,6 @@ void main() {
 
     test('范围过滤：只统计 [start, end) 内起点的未删条目', () async {
       final a = await seedActivity(h, name: 'A');
-      // 不重叠条目（createManualEntry 的 cutOverlaps 会裁剪重叠数据，
-      // 故用例数据须互不重叠）。
       await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(10, 30));
       await seedEntry(h, activityId: a.id, startAt: _t(10, 30), endAt: _t(11));
       await seedEntry(h, activityId: a.id, startAt: _t(11), endAt: _t(12)); // 范围外
@@ -98,15 +95,14 @@ void main() {
         start: _t(10),
         end: _t(11),
       )).requireValue();
-      expect(result.slices, hasLength(2)); // 11:00 起的条目被排除
+      expect(result.slices, hasLength(2));
       final total = result.slices.fold(Duration.zero, (s, x) => s + x.duration);
       expect(total, const Duration(hours: 1));
-      expect(result.hasRunningEntry, isFalse); // 全结束条目 → false
+      expect(result.hasRunningEntry, isFalse);
     });
 
-    test('裁剪：单条目跨范围边界 → [start, end) 内切片时长', () async {
+    test('裁剪：单条目跨范围边界 → [start, end) 内切片时长与起点', () async {
       final a = await seedActivity(h, name: 'A');
-      // 09:30-11:30 一条，范围 10:00-11:00 → 裁左右各 30m，剩 60m。
       await seedEntry(h, activityId: a.id, startAt: _t(9, 30), endAt: _t(11, 30));
       final slices = (await h.stats.slicesForRange(
         start: _t(10),
@@ -114,15 +110,14 @@ void main() {
       )).requireValue().slices;
       expect(slices, hasLength(1));
       expect(slices.single.duration, const Duration(hours: 1));
+      // startAt 必须裁剪到范围起点（按日堆叠据此归日）。
+      expect(slices.single.startAt, _t(10));
     });
 
     test('运行中条目（endAt==null）用 effectiveNow 裁剪', () async {
       final a = await seedActivity(h, name: 'A');
       final running = (await h.entries.switchToActivity(a.id)).requireValue();
-      expect(running.endAt, isNull, reason: 'switchToActivity 应返回运行中条目');
-      // switchToActivity 的 startAt = DateTime.now()（不可注入）：
-      // 用相对真实 now 的窗口保证确定性——range 覆盖运行条目起点，
-      // effectiveNow = now+30m 裁剪 → 切片 = 30m。
+      expect(running.endAt, isNull);
       final start = running.startAt.subtract(const Duration(hours: 1));
       final end = running.startAt.add(const Duration(hours: 1));
 
@@ -133,7 +128,7 @@ void main() {
       )).requireValue();
       expect(result.slices, hasLength(1));
       expect(result.slices.first.duration, const Duration(minutes: 30));
-      expect(result.hasRunningEntry, isTrue); // 运行中条目 → true
+      expect(result.hasRunningEntry, isTrue);
     });
 
     test('end <= start 返回空（不崩）', () async {
@@ -149,14 +144,14 @@ void main() {
     test('活动已删后：条目回退活动快照（名/色）', () async {
       final a = await seedActivity(h, name: 'A', color: 0x112233);
       await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(11));
-      await h.activities.deleteActivity(a); // 软删活动
+      await h.activities.deleteActivity(a);
 
       final slices = (await h.stats.slicesForRange(
         start: _t(10),
         end: _t(12),
       )).requireValue().slices;
-      expect(slices.first.activityLabel, 'A'); // 快照名
-      expect(slices.first.activityColor, 0x112233); // 快照色
+      expect(slices.first.activityLabel, 'A');
+      expect(slices.first.activityColor, 0x112233);
     });
 
     test('分类已删后：主分类链接失效，primary 回退 null', () async {
@@ -174,14 +169,15 @@ void main() {
       )).requireValue().slices;
       expect(before.first.primaryCategoryId, category.id);
 
-      await h.categories.deleteCategory(category); // 软删分类
+      await h.categories.deleteCategory(category);
 
       final after = (await h.stats.slicesForRange(
         start: _t(10),
         end: _t(12),
       )).requireValue().slices;
-      expect(after.first.primaryCategoryId, isNull); // 链接失效，无主分类
+      expect(after.first.primaryCategoryId, isNull);
       expect(after.first.categoryAncestorIds, isEmpty);
+      expect(after.first.rootCategoryId, isNull);
     });
 
     test('主分类 = isPrimary 链接优先于 sortOrder', () async {
@@ -190,7 +186,7 @@ void main() {
       final secondary = await seedCategory(h, name: '次');
       await h.categories.setActivityCategories(
         activityId: a.id,
-        secondaryCategoryIds: [secondary.id], // 排序次要在前
+        secondaryCategoryIds: [secondary.id],
         primaryCategoryId: primary.id,
       );
       await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(11));
@@ -202,6 +198,27 @@ void main() {
       expect(slices.first.primaryCategoryId, primary.id);
       expect(slices.first.primaryCategoryLabel, '主');
       expect(slices.first.categoryAncestorIds, [primary.id]);
+      expect(slices.first.rootCategoryId, primary.id);
+    });
+
+    test('子分类：rootCategoryId 为祖先链首元素（非主分类自身）', () async {
+      final root = await seedCategory(h, name: '工作');
+      final child =
+          await seedCategory(h, name: '项目A', parentId: root.id);
+      final a = await seedActivity(h, name: 'A');
+      await h.categories.setActivityCategories(
+        activityId: a.id,
+        primaryCategoryId: child.id,
+      );
+      await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(11));
+
+      final slice = (await h.stats.slicesForRange(
+        start: _t(10),
+        end: _t(12),
+      )).requireValue().slices.single;
+      expect(slice.primaryCategoryId, child.id);
+      expect(slice.categoryAncestorIds, [root.id, child.id]);
+      expect(slice.rootCategoryId, root.id);
     });
 
     test('无链接：无主分类，ancestorIds 为空', () async {
@@ -216,145 +233,342 @@ void main() {
     });
   });
 
-  group('StatsRepository.aggregate', () {
+  group('StatsRepository.buildSelectionTree', () {
     late TestHarness h;
 
     setUp(() => h = TestHarness());
     tearDown(() => h.close());
 
-    test('activity 维度：按活动归并 + 名称兜底', () {
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0xff0000, duration: const Duration(minutes: 30)),
-        _slice('a1', 'A', 0xff0000, duration: const Duration(minutes: 30)),
-        _slice('a2', '  ', 0x00ff00, duration: const Duration(minutes: 10)),
-      ], StatsDimension.activity);
-      expect(rows, hasLength(2));
-      final a1 = rows.firstWhere((r) => r.id == 'activity:a1');
-      expect(a1.totalDuration, const Duration(hours: 1));
-      expect(a1.count, 2);
-      final a2 = rows.firstWhere((r) => r.id == 'activity:a2');
-      expect(a2.label, unknownActivityLabel); // 空名兜底
+    test('按根分类挂载，子分类事项上浮到根（分片不重复计数）', () {
+      final categoryById = <String, ActivityCategory>{
+        'root': _cat('root', '工作'),
+        'child': _cat('child', '项目A', parentId: 'root'),
+      };
+      final tree = h.stats.buildSelectionTree(
+        [
+          // 子分类活动 → 挂到 root 根节点下
+          _slice('a1', '写代码', 0xff0000,
+              primary: ('child', '项目A', 0), ancestors: ['root', 'child'],
+              duration: const Duration(minutes: 30)),
+          _slice('a2', '开会', 0x00ff00,
+              primary: ('root', '工作', 0), duration: const Duration(minutes: 10)),
+          _slice('a3', '休息', 0x0000ff, duration: const Duration(minutes: 5)),
+        ],
+        categoryById: categoryById,
+        unassignedLabel: '未分配',
+      );
+      expect(tree, hasLength(2));
+
+      final work = tree.firstWhere((n) => n.key == selectionCategoryKey('root'));
+      expect(work.label, '工作');
+      // 根时长 = 子分类活动 + 直接挂在根上的活动，**不因层级而重复**。
+      expect(work.duration, const Duration(minutes: 40));
+      expect(work.children.map((c) => c.label), ['写代码', '开会']);
+      expect(work.children.first.duration, const Duration(minutes: 30));
+
+      // 未分配固定置底。
+      expect(tree.last.key, selectionUnassignedKey);
+      expect(tree.last.label, '未分配');
+      expect(tree.last.duration, const Duration(minutes: 5));
     });
 
-    test('primaryCategory 维度：无主分类归并到"未分类"', () {
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0xff0000, primary: ('c1', '工作', 0x0f766e),
-            duration: const Duration(minutes: 20)),
-        _slice('a2', 'B', 0x00ff00, duration: const Duration(minutes: 10)),
-      ], StatsDimension.primaryCategory);
-      expect(rows, hasLength(2));
-      final c1 = rows.firstWhere((r) => r.id == 'category:c1');
-      expect(c1.label, '工作');
-      final none = rows.firstWhere((r) => r.id == 'category:none');
-      expect(none.label, unassignedCategoryLabel);
-      expect(none.totalDuration, const Duration(minutes: 10));
+    test('根按总时长降序；同一事项多条记录合并', () {
+      final tree = h.stats.buildSelectionTree(
+        [
+          _slice('a1', 'A', 0, primary: ('c1', '一', 0),
+              duration: const Duration(minutes: 5)),
+          _slice('a1', 'A', 0, primary: ('c1', '一', 0),
+              duration: const Duration(minutes: 5)),
+          _slice('a2', 'B', 0, primary: ('c2', '二', 0),
+              duration: const Duration(minutes: 30)),
+        ],
+        // 分类名从映射解析；缺失时 label 会回退「未分类」，本用例要断言名称。
+        categoryById: {
+          'c1': _cat('c1', '一'),
+          'c2': _cat('c2', '二'),
+        },
+      );
+      expect(tree.map((n) => n.label), ['二', '一']);
+      final first = tree.last;
+      expect(first.duration, const Duration(minutes: 10));
+      expect(first.children.single.duration, const Duration(minutes: 10));
     });
 
-    test('durationBucket 维度：按桶归并', () {
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0, duration: const Duration(minutes: 20)),
-        _slice('a2', 'B', 0, duration: const Duration(minutes: 40)),
-        _slice('a3', 'C', 0, duration: const Duration(minutes: 10)),
-      ], StatsDimension.durationBucket);
-      expect(rows, hasLength(2));
-      final under30 = rows.firstWhere((r) => r.id == 'bucket:<30m');
-      expect(under30.count, 2); // 20m + 10m
-      final half = rows.firstWhere((r) => r.id == 'bucket:30m-1h');
-      expect(half.count, 1);
+    test('零时长切片不建节点', () {
+      final tree = h.stats.buildSelectionTree([
+        _slice('a1', 'A', 0, duration: Duration.zero),
+      ]);
+      expect(tree, isEmpty);
     });
+  });
 
-    test('组合维度：分类 × 桶', () {
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0, primary: ('c1', '工作', 0), duration: const Duration(minutes: 20)),
-        _slice('a2', 'B', 0, primary: ('c1', '工作', 0), duration: const Duration(minutes: 40)),
-        _slice('a3', 'C', 0, duration: const Duration(minutes: 10)),
-      ], StatsDimension.primaryCategoryAndDurationBucket);
+  group('StatsRepository.aggregate（混合粒度）', () {
+    late TestHarness h;
+
+    setUp(() => h = TestHarness());
+    tearDown(() => h.close());
+
+    final categoryById = <String, ActivityCategory>{
+      'c1': _cat('c1', '工作'),
+      'c2': _cat('c2', '生活'),
+    };
+
+    List<StatsEntrySlice> data() => [
+          _slice('a1', '写代码', 0xff0000,
+              primary: ('c1', '工作', 0), duration: const Duration(minutes: 30)),
+          _slice('a2', '开会', 0x00ff00,
+              primary: ('c1', '工作', 0), duration: const Duration(minutes: 20)),
+          _slice('a3', '休息', 0x0000ff,
+              primary: ('c2', '生活', 0), duration: const Duration(minutes: 10)),
+          _slice('a4', '无分类', 0xff8800, duration: const Duration(minutes: 5)),
+        ];
+
+    test('全选根节点：按根分类成组，父子不重复计数', () {
+      final rows = h.stats.aggregate(
+        data(),
+        selectedNodes: {
+          selectionCategoryKey('c1'),
+          selectionCategoryKey('c2'),
+          selectionUnassignedKey,
+        },
+        categoryById: categoryById,
+        unassignedLabel: '未分配',
+      );
       expect(rows, hasLength(3));
+      final work = rows.firstWhere((r) => r.id == selectionCategoryKey('c1'));
+      expect(work.label, '工作');
+      // 30 + 20，不因为 a1/a2 分别成组而翻倍。
+      expect(work.totalDuration, const Duration(minutes: 50));
+      expect(work.count, 2);
+      final life = rows.firstWhere((r) => r.id == selectionCategoryKey('c2'));
+      expect(life.totalDuration, const Duration(minutes: 10));
+      final unassigned = rows.firstWhere((r) => r.id == selectionUnassignedKey);
+      expect(unassigned.label, '未分配');
+      expect(unassigned.totalDuration, const Duration(minutes: 5));
+    });
+
+    test('勾选事项：该事项单独成组，同分类其余仍归分类', () {
+      final rows = h.stats.aggregate(
+        data(),
+        // 选中「写代码」事项 + 两个根分类 + 未分配
+        selectedNodes: {
+          selectionActivityKey('a1'),
+          selectionCategoryKey('c1'),
+          selectionCategoryKey('c2'),
+          selectionUnassignedKey,
+        },
+        categoryById: categoryById,
+        unassignedLabel: '未分配',
+      );
+      final code = rows.firstWhere((r) => r.id == selectionActivityKey('a1'));
+      expect(code.label, '写代码');
+      expect(code.totalDuration, const Duration(minutes: 30));
+      final work = rows.firstWhere((r) => r.id == selectionCategoryKey('c1'));
+      expect(work.totalDuration, const Duration(minutes: 20)); // 只剩开会
+      expect(work.count, 1);
+    });
+
+    test('空选中集 = 全未选中 → 结果为空（不是"全选"）', () {
+      final rows = h.stats.aggregate(
+        data(),
+        selectedNodes: const {},
+        categoryById: categoryById,
+        unassignedLabel: '未分配',
+      );
+      expect(rows, isEmpty, reason: '用户点「清空」后必须什么都不显示');
+    });
+
+    test('selectSlices：选中集之外不参与统计（总计/柱图同口径）', () {
+      final all = data();
+      expect(h.stats.selectSlices(all, const {}), isEmpty);
+
+      final onlyLife = h.stats.selectSlices(
+        all,
+        {selectionCategoryKey('c2')},
+      );
+      expect(onlyLife, hasLength(1));
+      expect(onlyLife.single.activityId, 'a3');
+
+      // 事项键单独选中（其分类未选中）也应命中。
+      final onlyCode = h.stats.selectSlices(
+        all,
+        {selectionActivityKey('a1')},
+      );
+      expect(onlyCode.single.activityId, 'a1');
+
+      // 全选两个根 + 未分配 = 全部切片。
       expect(
-        rows.any((r) => r.id == 'category:c1:bucket:<30m' && r.label == '工作 / <30m'),
-        isTrue,
+        h.stats.selectSlices(all, {
+          selectionCategoryKey('c1'),
+          selectionCategoryKey('c2'),
+          selectionUnassignedKey,
+        }),
+        hasLength(4),
       );
     });
 
-    test('categoryTree：按祖先链每个节点归并（父行=自身+子孙）', () {
-      final categoryById = <String, ActivityCategory>{
-        'root': _cat('root', '工作', parentId: null),
-        'c1': _cat('c1', '项目A', parentId: 'root'),
-        'c2': _cat('c2', '子项目', parentId: 'c1'),
-      };
-      final rows = h.stats.aggregate([
-        // 子项目分类的活动 → 归并到 root / c1 / c2 三个节点
-        _slice('a1', 'A', 0, primary: ('c2', '子项目', 0),
-            ancestors: ['root', 'c1', 'c2'], duration: const Duration(minutes: 30)),
-        // 顶层分类（root 直接子）的活动 → root / c1
-        _slice('a2', 'B', 0, primary: ('c1', '项目A', 0),
-            ancestors: ['root', 'c1'], duration: const Duration(minutes: 10)),
-      ], StatsDimension.categoryTree, categoryById: categoryById);
-      expect(rows, hasLength(3));
-
-      final root = rows.firstWhere((r) => r.id == 'category:root');
-      expect(root.label, '工作');
-      expect(root.depth, 0);
-      expect(root.ancestorIds, isEmpty);
-      expect(root.totalDuration, const Duration(minutes: 40)); // 30+10
-
-      final c1 = rows.firstWhere((r) => r.id == 'category:c1');
-      expect(c1.label, '工作 / 项目A');
-      expect(c1.depth, 1);
-      expect(c1.ancestorIds, ['root']);
-      expect(c1.totalDuration, const Duration(minutes: 40));
-
-      final c2 = rows.firstWhere((r) => r.id == 'category:c2');
-      expect(c2.label, '工作 / 项目A / 子项目');
-      expect(c2.depth, 2);
-      expect(c2.ancestorIds, ['root', 'c1']);
-      expect(c2.totalDuration, const Duration(minutes: 30));
-    });
-
-    test('categoryTree：无主分类归并到根节点', () {
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0, duration: const Duration(minutes: 15)),
-      ], StatsDimension.categoryTree);
+    test('未选中且其分类也未选中 → 不计入', () {
+      final rows = h.stats.aggregate(
+        data(),
+        selectedNodes: {selectionCategoryKey('c2')},
+        categoryById: categoryById,
+        unassignedLabel: '未分配',
+      );
       expect(rows, hasLength(1));
-      expect(rows.single.id, 'category:none');
-      expect(rows.single.label, unassignedCategoryLabel);
-      expect(rows.single.depth, 0);
-      expect(rows.single.totalDuration, const Duration(minutes: 15));
+      expect(rows.single.id, selectionCategoryKey('c2'));
+      expect(rows.single.totalDuration, const Duration(minutes: 10));
     });
 
-    test('categoryTree：悬空祖先（已删）在断点截断', () {
-      final categoryById = <String, ActivityCategory>{
-        'c1': _cat('c1', '项目A', parentId: 'missing'), // 父已删
-      };
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0, primary: ('c1', '项目A', 0),
-            ancestors: ['c1'], duration: const Duration(minutes: 5)),
-      ], StatsDimension.categoryTree, categoryById: categoryById);
-      expect(rows, hasLength(1));
-      expect(rows.single.id, 'category:c1');
-      expect(rows.single.label, '项目A'); // 祖先链在断点处只含自身
+    test('时间降序 + 名称升序（稳定排序）', () {
+      final rows = h.stats.aggregate(
+        [
+          _slice('a1', 'B', 0, primary: ('c1', '工作', 0),
+              duration: const Duration(minutes: 10)),
+          _slice('a2', 'A', 0, primary: ('c2', '生活', 0),
+              duration: const Duration(minutes: 10)),
+          _slice('a3', 'C', 0, primary: ('c3', '其它', 0),
+              duration: const Duration(minutes: 30)),
+        ],
+        selectedNodes: {
+          selectionCategoryKey('c1'),
+          selectionCategoryKey('c2'),
+          selectionCategoryKey('c3'),
+        },
+        categoryById: {
+          'c1': _cat('c1', '工作'),
+          'c2': _cat('c2', '生活'),
+          'c3': _cat('c3', '其它'),
+        },
+      );
+      expect(rows.map((r) => r.label), ['其它', '工作', '生活']);
     });
 
-    test('categoryTree：链中缺失节点 label 回退"未分类"（不拼原始 id）', () {
-      // 切片携带 ancestors=['missingRoot','c1']（模拟切片生成后根分类被删），
-      // 聚合侧 map 仅含 c1——缺失节点 label 必须回退可读文案而非原始 id。
-      final categoryById = <String, ActivityCategory>{
-        'c1': _cat('c1', '项目A', parentId: 'missingRoot'),
-      };
-      final rows = h.stats.aggregate([
-        _slice('a1', 'A', 0, primary: ('c1', '项目A', 0),
-            ancestors: ['missingRoot', 'c1'], duration: const Duration(minutes: 5)),
-      ], StatsDimension.categoryTree, categoryById: categoryById);
-      expect(rows, hasLength(2)); // 两个祖先节点各一行
-      final c1 = rows.firstWhere((r) => r.id == 'category:c1');
-      expect(c1.label, '$unassignedCategoryLabel / 项目A');
-      expect(c1.depth, 1);
+    test('零时长切片不产生分组', () {
+      final rows = h.stats.aggregate(
+        [_slice('a1', 'A', 0, duration: Duration.zero)],
+        selectedNodes: {selectionUnassignedKey},
+      );
+      expect(rows, isEmpty);
+    });
+  });
+
+  group('StatsRepository.buildBarDays（按日堆叠）', () {
+    late TestHarness h;
+
+    setUp(() => h = TestHarness());
+    tearDown(() => h.close());
+
+    test('按起点本地日归日；日内按事项分段并降序', () {
+      final days = h.stats.buildBarDays([
+        _slice('a1', '写代码', 0xff0000,
+            startAt: DateTime(2026, 8, 14, 9),
+            duration: const Duration(minutes: 30)),
+        _slice('a2', '开会', 0x00ff00,
+            startAt: DateTime(2026, 8, 14, 10),
+            duration: const Duration(minutes: 10)),
+        _slice('a1', '写代码', 0xff0000,
+            startAt: DateTime(2026, 8, 15, 9),
+            duration: const Duration(minutes: 20)),
+      ]);
+      expect(days, hasLength(2));
+      expect(days.first.day, DateTime(2026, 8, 14));
+      expect(days.first.total, const Duration(minutes: 40));
+      // 段按时长降序：写代码(30) → 开会(10)。
+      expect(days.first.segments.map((s) => s.label), ['写代码', '开会']);
+      expect(days.first.segments.first.color, 0xff0000);
+      expect(days.last.segments.single.duration, const Duration(minutes: 20));
+    });
+
+    test('超出 top N 的事项并入「其他」，固定置底', () {
+      final slices = [
+        for (var i = 0; i < 4; i++)
+          _slice('a$i', '事项$i', 0xff000000 + i,
+              startAt: DateTime(2026, 8, 14, 9),
+              duration: Duration(minutes: 30 - i * 5)),
+      ];
+      final days = h.stats.buildBarDays(slices, topActivities: 2);
+      final segments = days.single.segments;
+      expect(segments, hasLength(3)); // top2 + 其他
+      expect(segments.last.label, '其他');
+      // 其他 = 事项2(20) + 事项3(15)
+      expect(segments.last.duration, const Duration(minutes: 35));
+      expect(days.single.total, const Duration(minutes: 90));
+    });
+
+    test('跨午夜切片按实际时间分摊到两日（不整段记起始日）', () {
+      // 12/1 22:00 起 10 小时 → 12/1 占 2h、12/2 占 8h。
+      final days = h.stats.buildBarDays([
+        _slice('sleep', '睡眠', 0xff6366f1,
+            startAt: DateTime(2026, 12, 1, 22),
+            duration: const Duration(hours: 10)),
+      ]);
+      expect(days, hasLength(2));
+      expect(days.first.day, DateTime(2026, 12, 1));
+      expect(days.first.total, const Duration(hours: 2));
+      expect(days.last.day, DateTime(2026, 12, 2));
+      expect(days.last.total, const Duration(hours: 8));
+      // 两日合计 = 原时长，不丢失也不重复。
+      expect(
+        days.fold(Duration.zero, (s, d) => s + d.total),
+        const Duration(hours: 10),
+      );
+    });
+
+    test('恰好落在日内（不跨夜）不做拆分', () {
+      final days = h.stats.buildBarDays([
+        _slice('a1', 'A', 0,
+            startAt: DateTime(2026, 12, 2, 9),
+            duration: const Duration(hours: 8)),
+      ]);
+      expect(days, hasLength(1));
+      expect(days.single.total, const Duration(hours: 8));
+    });
+
+    test('空切片 + 无范围 → 空列表', () {
+      expect(h.stats.buildBarDays(const []), isEmpty);
+    });
+
+    test('传入范围边界 → 每一天都产出（含零时长空日）', () {
+      final days = h.stats.buildBarDays(
+        [
+          // 只在 12/3 有一小时
+          _slice('a1', 'A', 0,
+              startAt: DateTime(2026, 12, 3, 9),
+              duration: const Duration(hours: 1)),
+        ],
+        rangeStart: DateTime(2026, 12, 1),
+        rangeEnd: DateTime(2026, 12, 5), // 半开：[12/1, 12/5) = 4 天
+      );
+      expect(days, hasLength(4), reason: '范围 4 天就要产出 4 根柱');
+      expect(days.map((d) => d.day), [
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 2),
+        DateTime(2026, 12, 3),
+        DateTime(2026, 12, 4),
+      ]);
+      // 空日的段为空、总量为 0。
+      expect(days[0].segments, isEmpty);
+      expect(days[0].total, Duration.zero);
+      expect(days[1].total, Duration.zero);
+      // 有数据的那天正常。
+      expect(days[2].total, const Duration(hours: 1));
+      expect(days[3].total, Duration.zero);
+    });
+
+    test('范围为空时仍返回空（不补天）', () {
+      expect(
+        h.stats.buildBarDays(
+          const [],
+          rangeStart: DateTime(2026, 12, 5),
+          rangeEnd: DateTime(2026, 12, 5),
+        ),
+        isEmpty,
+      );
     });
   });
 }
 
-DateTime _t(int hour, [int minute = 0]) =>
-    DateTime(2026, 8, 14, hour, minute);
+DateTime _t(int hour, [int minute = 0]) => DateTime(2026, 8, 14, hour, minute);
 
 /// 快速构造切片。
 StatsEntrySlice _slice(
@@ -364,9 +578,9 @@ StatsEntrySlice _slice(
   required Duration duration,
   (String, String, int)? primary, // (id, label, color)
   List<String> ancestors = const [],
+  DateTime? startAt,
 }) {
   final primaryId = primary?.$1;
-  // StatsEntrySlice 断言：有主分类时 categoryAncestorIds 非空且末尾=主分类自身。
   final effectiveAncestors = primaryId == null
       ? ancestors
       : (ancestors.isEmpty ? [primaryId] : ancestors);
@@ -378,6 +592,7 @@ StatsEntrySlice _slice(
     primaryCategoryLabel: primary?.$2,
     primaryCategoryColor: primary?.$3,
     categoryAncestorIds: effectiveAncestors,
+    startAt: startAt ?? DateTime(2026, 8, 14, 9),
     duration: duration,
   );
 }

@@ -1,72 +1,20 @@
 /// 统计聚合类型（纯类型，零 Flutter 依赖）。
+///
+/// 统计口径由「分类与事项」选择树决定（与今日页同一套语义）：
+/// 选中事项 → 该事项单独成组；只选中其所属分类 → 归入该分类组。
+/// 因此聚合结果不是「一种维度贯穿全表」，而是混合粒度（见 [StatsGroupRow]）。
 library;
 
 /// 负时长归一化：release 下 [StatsEntrySlice] 的 assert 被移除，此处兜底——
-/// 任何负时长统一归为 0，避免损坏数据被误归入错误时长桶。可独立测试。
+/// 任何负时长统一归为 0，避免损坏数据被误计入。
 Duration normalizeNonNegativeDuration(Duration duration) {
   return duration < Duration.zero ? Duration.zero : duration;
 }
 
-/// 时长桶：统一承载边界判定、标签与颜色（单一事实来源，
-/// 避免标签-颜色字符串 switch 漂移；新增分桶只改此处）。
+/// 统计分组行（占比图/明细的一行，混合粒度）。
 ///
-/// ⚠️ **声明顺序即边界顺序**：`values` 必须按 `upperBound` 升序排列，且仅最后一桶
-/// 的 `upperBound` 为 null（无上界）。[fromDuration] 遍历时按序命中即返回，
-/// 末尾 `return over3h` 实际不可达（兜底，防枚举被误改为空）。
-enum DurationBucket {
-  under30('<30m', Duration(minutes: 30), 0xff94a3b8),
-  halfTo1h('30m-1h', Duration(hours: 1), 0xff0ea5e9),
-  oneTo3h('1-3h', Duration(hours: 3), 0xff7c3aed),
-  over3h('3h+', null, 0xffdc2626);
-
-  const DurationBucket(this.label, this.upperBound, this.color);
-
-  /// 展示标签（如 `<30m`）。
-  final String label;
-
-  /// 桶上界（不含）；最后一桶为 null（无上界）。
-  final Duration? upperBound;
-
-  /// 图表颜色。
-  final int color;
-
-  /// 按时长落入的桶（时长已归一为非负）。
-  static DurationBucket fromDuration(Duration duration) {
-    for (final bucket in values) {
-      final upper = bucket.upperBound;
-      if (upper == null || duration < upper) return bucket;
-    }
-    return over3h;
-  }
-}
-
-/// 统计聚合维度。
-///
-/// 老项目 4 维 + 一期新增 `categoryTree`（树聚合：按分类祖先链归并，
-/// label 拼接路径，UI 缩进展示，覆盖全部屏宽）。
-enum StatsDimension {
-  /// 按活动归并。
-  activity,
-
-  /// 按主分类归并。
-  primaryCategory,
-
-  /// 按时长桶归并（<30m / 30m-1h / 1-3h / 3h+）。
-  durationBucket,
-
-  /// 主分类 × 时长桶组合。
-  primaryCategoryAndDurationBucket,
-
-  /// 树聚合：按分类祖先链归并，支持层级折叠/展开。
-  categoryTree,
-}
-
-/// 统计分组行（聚合结果的一行）。
-///
-/// 值相等：按 [id] 判定（与 Activity/TimeEntry 等持久实体一致）。
-/// ⚠️ 变更检测注意：`totalDuration`/`count`/`label`/`depth` 变化**不会**反映在
-/// `==` 上——同 id 的新旧行判等。UI 刷新/列表 diff 必须显式比较统计字段
-/// （totalDuration/count 等），不要依赖 `==` 判断"统计值是否变化"。
+/// [id] 即选择树节点键：`cat:<分类id>` / `act:<活动id>` / `unassigned`
+/// （见 `viewmodels/selection_tree.dart` 的键约定）。
 class StatsGroupRow {
   StatsGroupRow({
     required this.id,
@@ -74,23 +22,17 @@ class StatsGroupRow {
     required this.totalDuration,
     required this.count,
     required this.color,
-    this.depth = 0,
-    List<String> ancestorIds = const [],
-  }) : ancestorIds = List.unmodifiable(ancestorIds);
+  });
 
   final String id;
 
-  /// 展示标签；树聚合时为拼接的路径（如"工作 / 项目A"）。
+  /// 展示标签（分类名或事项名）。
   final String label;
   final Duration totalDuration;
+
+  /// 归入该组的条目条数。
   final int count;
   final int color;
-
-  /// 树聚合时的缩进层级（0=顶层）。
-  final int depth;
-
-  /// 祖先链 id（根 → 父），供树形折叠/展开。不可变视图。
-  final List<String> ancestorIds;
 
   @override
   bool operator ==(Object other) =>
@@ -106,8 +48,6 @@ class StatsGroupRow {
     Duration? totalDuration,
     int? count,
     int? color,
-    int? depth,
-    List<String>? ancestorIds,
   }) {
     return StatsGroupRow(
       id: id ?? this.id,
@@ -115,8 +55,6 @@ class StatsGroupRow {
       totalDuration: totalDuration ?? this.totalDuration,
       count: count ?? this.count,
       color: color ?? this.color,
-      depth: depth ?? this.depth,
-      ancestorIds: ancestorIds ?? this.ancestorIds,
     );
   }
 }
@@ -134,6 +72,7 @@ class StatsEntrySlice {
     required this.primaryCategoryColor,
     Set<String> linkedCategoryIds = const {},
     List<String> categoryAncestorIds = const [],
+    required this.startAt,
     required Duration duration,
   })  : assert(
           (primaryCategoryId == null &&
@@ -172,9 +111,17 @@ class StatsEntrySlice {
   final Set<String> linkedCategoryIds;
 
   /// 主分类的祖先链 id，**含自身**（根 → … → 自身，如 `['root', 'c1']`）；
-  /// 供树聚合按祖先链归并。有主分类时非空（根分类传 `[自身id]`），无主分类时空。
+  /// 有主分类时非空（根分类传 `[自身id]`），无主分类时空。
   final List<String> categoryAncestorIds;
+
+  /// 切片起点（已裁剪到统计范围）：按日堆叠柱图据此归日。
+  final DateTime startAt;
+
   final Duration duration;
+
+  /// 所属根分类 id（祖先链首元素）；无主分类为 null。
+  String? get rootCategoryId =>
+      categoryAncestorIds.isEmpty ? null : categoryAncestorIds.first;
 
   @override
   bool operator ==(Object other) =>
@@ -189,6 +136,7 @@ class StatsEntrySlice {
           primaryCategoryColor == other.primaryCategoryColor &&
           _setEquals(linkedCategoryIds, other.linkedCategoryIds) &&
           _listEquals(categoryAncestorIds, other.categoryAncestorIds) &&
+          startAt == other.startAt &&
           duration == other.duration;
 
   @override
@@ -199,6 +147,7 @@ class StatsEntrySlice {
         primaryCategoryId,
         primaryCategoryLabel,
         primaryCategoryColor,
+        startAt,
         duration,
         Object.hashAllUnordered(linkedCategoryIds),
         Object.hashAll(categoryAncestorIds),
@@ -216,11 +165,4 @@ class StatsEntrySlice {
     }
     return true;
   }
-
-  /// 所属时长桶（由 [DurationBucket.fromDuration] 统一判定）。
-  DurationBucket get durationBucket => DurationBucket.fromDuration(duration);
-
-  String get durationBucketLabel => durationBucket.label;
-
-  int get durationBucketColor => durationBucket.color;
 }

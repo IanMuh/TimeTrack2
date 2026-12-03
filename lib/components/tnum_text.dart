@@ -40,3 +40,21 @@ String formatHms(Duration d) {
   String two(int v) => v.toString().padLeft(2, '0');
   return '${h.toString().padLeft(2, '0')}:${two(m)}:${two(s)}';
 }
+
+/// 时长 → 「X 小时 Y 分钟」/「X 小时」/「Y 分钟」（统计读数用）。
+///
+/// `HH:MM` 形状容易被误读成"某时刻"（如 `2:05` 既像两点五分也像两小时五分），
+/// 统计类文案一律用带单位的中文表述，读起来没有歧义。
+/// 单位词由 [l10n] 注入，保证中英一致（英文为 "Xh Ym"）。
+String formatDurationCn(
+  Duration d, {
+  String hourUnit = '小时',
+  String minuteUnit = '分钟',
+}) {
+  final h = d.inHours;
+  final m = d.inMinutes.remainder(60);
+  if (h == 0 && m == 0) return '0$minuteUnit';
+  if (h == 0) return '$m$minuteUnit';
+  if (m == 0) return '$h$hourUnit';
+  return '$h$hourUnit$m$minuteUnit';
+}

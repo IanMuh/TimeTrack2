@@ -102,7 +102,7 @@ void main() {
         'c3': const [],
         'c4': const [],
       },
-      ancestorChain: {
+      categoryNameChain: {
         'c0': ['工作'],
         'c1': ['工作', '项目A'],
         'c2': ['工作', '项目A', '前端'],

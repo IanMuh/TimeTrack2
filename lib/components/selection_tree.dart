@@ -1,0 +1,237 @@
+import 'package:flutter/material.dart';
+
+import '../components/activity_color_dot.dart';
+import '../components/controls.dart' show AppCheckbox;
+import '../components/tnum_text.dart';
+import '../viewmodels/selection_tree.dart';
+
+/// 「分类与事项」选择树（无业务状态，选中集合与回调由调用方注入）。
+///
+/// 今日页与统计页共用同一套交互语言：
+/// - 根行为分类（展开/收起 + 复选），子行为该分类下的直属事项；
+/// - 点根行 = 展开/收起（无子节点时切换选中）；点子行 = 切换选中；
+/// - 每行右侧显示自身时长（子事项被单独选中时，根分类行仍是全量时长）。
+class SelectionTree extends StatelessWidget {
+  const SelectionTree({
+    super.key,
+    required this.title,
+    required this.nodes,
+    required this.selection,
+    required this.collapsed,
+    required this.onToggle,
+    required this.onToggleExpand,
+    required this.onAll,
+    required this.onNone,
+    required this.allLabel,
+    required this.noneLabel,
+    this.fillHeight = false,
+    this.maxHeight = 320,
+    this.hint,
+  });
+
+  final String title;
+  final List<SelectionNode> nodes;
+  final Set<String> selection;
+
+  /// 折叠中的根节点键集合（不在集合里 = 展开）。
+  final Set<String> collapsed;
+  final ValueChanged<String> onToggle;
+  final ValueChanged<String> onToggleExpand;
+  final VoidCallback onAll;
+  final VoidCallback onNone;
+  final String allLabel;
+  final String noneLabel;
+
+  /// true = 外层已定高，列表用 Expanded 吃满剩余高度（表头固定）；
+  /// false = 高度不受限，列表区退回 [maxHeight] 上限的独立滚动区。
+  ///
+  /// 两者不能混用：无界高度里放 Expanded 会触发
+  /// "non-zero flex but incoming height constraints are unbounded"。
+  final bool fillHeight;
+  final double maxHeight;
+
+  /// 卡片底部提示文案（可空）。
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final list = SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final node in nodes) ...[
+            _SelectionRow(
+              node: node,
+              depth: 0,
+              selected: selection.contains(node.key),
+              expandable: node.children.isNotEmpty,
+              expanded: !collapsed.contains(node.key),
+              onToggle: () => onToggle(node.key),
+              onToggleExpand: () => onToggleExpand(node.key),
+            ),
+            if (node.children.isNotEmpty && !collapsed.contains(node.key))
+              for (final child in node.children)
+                _SelectionRow(
+                  node: child,
+                  depth: 1,
+                  selected: selection.contains(child.key),
+                  expandable: false,
+                  expanded: false,
+                  onToggle: () => onToggle(child.key),
+                  onToggleExpand: () {},
+                ),
+          ],
+        ],
+      ),
+    );
+
+    final hintText = hint;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: onAll,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                child: Text(
+                  allLabel,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+              TextButton(
+                onPressed: onNone,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                child: Text(
+                  noneLabel,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          if (fillHeight)
+            Expanded(child: list)
+          else
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: list,
+            ),
+          if (hintText != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              hintText,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectionRow extends StatelessWidget {
+  const _SelectionRow({
+    required this.node,
+    required this.depth,
+    required this.selected,
+    required this.expandable,
+    required this.expanded,
+    required this.onToggle,
+    required this.onToggleExpand,
+  });
+
+  final SelectionNode node;
+  final int depth;
+  final bool selected;
+  final bool expandable;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final VoidCallback onToggleExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dot =
+        node.color == null ? const Color(0xffa1a1aa) : Color(node.color!);
+    return InkWell(
+      // 有子节点的行：点行 = 展开/收起（勾选走复选框）；叶子行点行 = 切换选中。
+      onTap: expandable ? onToggleExpand : onToggle,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(4 + depth * 16.0, 3, 4, 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              child: expandable
+                  ? InkWell(
+                      onTap: onToggleExpand,
+                      child: Icon(
+                        expanded
+                            ? Icons.keyboard_arrow_down_rounded
+                            : Icons.keyboard_arrow_right_rounded,
+                        size: 14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    )
+                  : null,
+            ),
+            AppCheckbox(
+              checked: selected,
+              size: 16,
+              onChanged: (_) => onToggle(),
+            ),
+            const SizedBox(width: 7),
+            ActivityColorDot(dot, size: 9, ringWidth: 0),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                node.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: depth == 0 ? 14 : 13,
+                  fontWeight: depth == 0 ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+            TnumText(
+              formatDurationCn(node.duration),
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

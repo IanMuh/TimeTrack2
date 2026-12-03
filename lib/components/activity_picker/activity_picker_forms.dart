@@ -64,8 +64,9 @@ class ColorPickRow extends StatelessWidget {
 /// 分类扁平路径标签（下拉项文本）。
 String _categoryPathLabel(ActivityPickerModel model, String? categoryId) {
   if (categoryId == null) return '';
-  final chain = model.ancestorChain[categoryId] ?? const [];
-  if (chain.isNotEmpty) return chain.join(' / ');
+  // 名字链已含自身（根 → 自身），不再追加分类名。
+  final chain = model.categoryNameChain[categoryId];
+  if (chain != null && chain.isNotEmpty) return chain.join(' / ');
   return model.categories.where((c) => c.id == categoryId).firstOrNull?.name ??
       '';
 }

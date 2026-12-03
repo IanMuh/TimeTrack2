@@ -23,7 +23,7 @@ class TimerQuickSection extends StatefulWidget {
     required this.rootCategories,
     required this.childrenByParent,
     required this.categoryById,
-    required this.ancestorChain,
+    required this.categoryPaths,
     required this.descendantsOf,
     required this.activities,
     required this.categoryIdsByActivity,
@@ -44,9 +44,11 @@ class TimerQuickSection extends StatefulWidget {
   final List<ActivityCategory> rootCategories;
   final Map<String?, List<ActivityCategory>> childrenByParent;
 
-  /// 分类全量索引；用于把链接补成「祖先链 / 分类自身」的完整路径。
+  /// 分类全量索引；用于筛选分组与根分类回溯。
   final Map<String, ActivityCategory> categoryById;
-  final Map<String, List<String>> ancestorChain;
+
+  /// 分类 id → 完整路径名（根 → 自身，` / ` 连接）；活动行的副标题直接用它。
+  final Map<String, String> categoryPaths;
   final Map<String, Set<String>> descendantsOf;
   final List<Activity> activities;
   final Map<String, Set<String>> categoryIdsByActivity;
@@ -92,10 +94,8 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
   String _pathOf(String activityId) {
     final set = widget.categoryIdsByActivity[activityId] ?? const {};
     for (final c in set) {
-      final category = widget.categoryById[c];
-      if (category == null) continue;
-      final chain = widget.ancestorChain[c] ?? const <String>[];
-      return [...chain, category.name].join(' / ');
+      final path = widget.categoryPaths[c];
+      if (path != null) return path;
     }
     return '';
   }

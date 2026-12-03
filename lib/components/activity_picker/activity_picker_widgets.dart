@@ -326,7 +326,7 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
           depth: depth,
           expanded: _expanded.contains(c.id),
           selected: _selectedCategoryId == c.id,
-          ancestorPath: model.ancestorChain[c.id]?.join(' / '),
+          ancestorPath: model.categoryNameChain[c.id]?.join(' / '),
           onTap: () => setState(() => _selectedCategoryId = c.id),
           onToggle: () => setState(() {
             _expanded.contains(c.id)
@@ -467,7 +467,8 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
   String _categoryPathOf(Activity activity, ActivityCategory? category) {
     final id = model.primaryCategoryIdByActivity[activity.id];
     if (id == null) return l10n.uncategorized;
-    final chain = model.ancestorChain[id];
+    // 名字链已含自身（根 → 自身），直接 join 即为展示文案。
+    final chain = model.categoryNameChain[id];
     if (chain != null && chain.isNotEmpty) return chain.join(' / ');
     return category?.name ?? l10n.uncategorized;
   }

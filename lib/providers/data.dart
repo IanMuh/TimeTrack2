@@ -23,7 +23,7 @@ import '../utils/date_time_ext.dart';
 import '../utils/result.dart';
 import '../viewmodels/action_log.dart';
 import '../viewmodels/activity.dart';
-import '../viewmodels/activity_category.dart';
+import '../viewmodels/selection_tree.dart';
 import '../viewmodels/stats/stats_models.dart';
 import '../viewmodels/stats/stats_snapshot.dart';
 import '../viewmodels/time_entry.dart';
@@ -155,30 +155,30 @@ DateTime dayStartOf(DateTime anyMoment) => anyMoment.startOfDay;
 // 统计（B3：StatsStore 缓存语义由 provider + family 键取代）
 // ---------------------------------------------------------------------------
 
-/// 统计查询键：范围 × 维度 × 过滤参数 × 有效时刻。
+/// 统计查询键：范围 × 选择树选中集 × 过滤参数 × 有效时刻。
+///
+/// [selectedNodes] 是「分类与事项」树的选中节点键集合
+/// （`cat:<分类id>` / `act:<活动id>` / `unassigned`），空集 = 全选语义
+/// （按根分类成组）。选中粒度即分组粒度——这是混合粒度聚合的唯一输入。
 ///
 /// [effectiveNow] 仅用于测试注入确定性时刻（键稳定可断言）；页面调用方
 /// **不传**——运行中条目的裁剪终点由仓储在执行时取当前时刻（缺省 = now），
-/// 重算时机由修订号/参数变更驱动。曾按 tick 传当前时刻使键每秒变化以
-/// 「自动重算」，代价是每秒 SQL 重查 + 新键无旧值导致整页 loading 闪烁 +
-/// 保活 offstage 分支空转（迁移审查判退化后移除）。
+/// 重算时机由修订号/参数变更驱动。
 class StatsQuery {
   StatsQuery({
     required this.start,
     required this.end,
-    required this.dimension,
     required this.includeAuto,
-    Set<String>? categoryFilterIds,
+    Set<String>? selectedNodes,
     this.effectiveNow,
-  }) : categoryFilterIds = (categoryFilterIds == null || categoryFilterIds.isEmpty)
+  }) : selectedNodes = (selectedNodes == null || selectedNodes.isEmpty)
             ? const <String>{}
-            : Set<String>.unmodifiable(categoryFilterIds);
+            : Set<String>.unmodifiable(selectedNodes);
 
   final DateTime start;
   final DateTime end;
-  final StatsDimension dimension;
   final bool includeAuto;
-  final Set<String> categoryFilterIds;
+  final Set<String> selectedNodes;
   final DateTime? effectiveNow;
 
   @override
@@ -186,23 +186,74 @@ class StatsQuery {
       other is StatsQuery &&
       other.start == start &&
       other.end == end &&
-      other.dimension == dimension &&
       other.includeAuto == includeAuto &&
       other.effectiveNow == effectiveNow &&
-      setEquals(other.categoryFilterIds, categoryFilterIds);
+      setEquals(other.selectedNodes, selectedNodes);
 
   @override
   int get hashCode => Object.hash(
         start,
         end,
-        dimension,
         includeAuto,
         effectiveNow,
-        Object.hashAllUnordered(categoryFilterIds),
+        Object.hashAllUnordered(selectedNodes),
       );
 }
 
-/// 统计聚合：范围/维度/过滤参数变化即新 family 键；写路径 bump 修订号失效。
+/// 选择树查询键：范围 × 是否计入自动条目。
+///
+/// 选择树只依赖「哪些条目在范围内」，与选中集合无关——独立成 provider，
+/// 勾选节点时树不需要重建（时长不变），只有聚合结果换键。
+class StatsTreeQuery {
+  StatsTreeQuery({
+    required this.start,
+    required this.end,
+    required this.includeAuto,
+    this.effectiveNow,
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final bool includeAuto;
+  final DateTime? effectiveNow;
+
+  @override
+  bool operator ==(Object other) =>
+      other is StatsTreeQuery &&
+      other.start == start &&
+      other.end == end &&
+      other.includeAuto == includeAuto &&
+      other.effectiveNow == effectiveNow;
+
+  @override
+  int get hashCode => Object.hash(start, end, includeAuto, effectiveNow);
+}
+
+/// 「分类与事项」选择树：范围切片 → 根分类 → 直属事项（带时长）。
+///
+/// 与 [statsProvider] 共用同一个 `slicesForRange`，保证树上的时长与图上
+/// 分片/柱段同一口径。
+final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
+    StatsTreeQuery>((ref, query) async {
+  ref.watch(dataRevisionProvider);
+  final repo = ref.watch(statsRepositoryProvider);
+  final sliceResult = await repo.slicesForRange(
+    start: query.start,
+    end: query.end,
+    effectiveNow: query.effectiveNow,
+    includeAuto: query.includeAuto,
+  );
+  final range = requireValue(sliceResult);
+  final categoryById = requireValue(await repo.categoryMap());
+  return repo.buildSelectionTree(range.slices, categoryById: categoryById);
+}, isAutoDispose: true);
+
+/// 统计聚合：范围/选中集/过滤参数变化即新 family 键；写路径 bump 修订号失效。
+///
+/// 输出三份同口径视图（都由同一批切片算出，数字不会互相打架）：
+/// - [StatsSnapshot.rows]：占比图分组行（混合粒度）；
+/// - [StatsSnapshot.barDays]：按日事项堆叠柱图数据；
+/// - [StatsSnapshot.totalDuration]：页头总计。
 final statsProvider = FutureProvider.family<StatsSnapshot, StatsQuery>(
   (ref, query) async {
     ref.watch(dataRevisionProvider);
@@ -211,36 +262,36 @@ final statsProvider = FutureProvider.family<StatsSnapshot, StatsQuery>(
       start: query.start,
       end: query.end,
       effectiveNow: query.effectiveNow,
-      categoryFilterIds:
-          query.categoryFilterIds.isEmpty ? null : query.categoryFilterIds,
       includeAuto: query.includeAuto,
     );
     final range = requireValue(sliceResult);
-    // categoryTree 维度才需要分类映射（其余维度 aggregate 忽略）——惰性加载
-    // 避免每次计算全量查分类表。
-    final Map<String, ActivityCategory> categoryById =
-        query.dimension == StatsDimension.categoryTree
-            ? requireValue(await repo.categoryMap())
-            : const {};
+    // 选择树/聚合都在仓储纯函数里做（分类映射仅此处需要一次查询）。
+    final categoryById = requireValue(await repo.categoryMap());
+    // 选中集之外的条目不计入任何输出（总计/柱图/分组同口径）。
+    final selected = repo.selectSlices(range.slices, query.selectedNodes);
     final rows = repo.aggregate(
-      range.slices,
-      query.dimension,
+      selected,
+      selectedNodes: query.selectedNodes,
       categoryById: categoryById,
     );
+    // 传入范围边界：范围内每一天都产出（含空日），柱间距均匀、不丢天。
+    final barDays = repo.buildBarDays(
+      selected,
+      rangeStart: query.start,
+      rangeEnd: query.end,
+    );
     var total = Duration.zero;
-    for (final slice in range.slices) {
+    for (final slice in selected) {
       total += slice.duration;
     }
     return StatsSnapshot(
       start: query.start,
       end: query.end,
-      dimension: query.dimension,
       rows: List<StatsGroupRow>.unmodifiable(rows),
+      barDays: List<StatsBarDay>.unmodifiable(barDays),
       totalDuration: total,
       containsRunningEntry: range.hasRunningEntry,
-      categoryFilterIds: query.categoryFilterIds.isEmpty
-          ? null
-          : Set<String>.unmodifiable(query.categoryFilterIds),
+      selectedNodes: query.selectedNodes,
       includeAuto: query.includeAuto,
     );
   },

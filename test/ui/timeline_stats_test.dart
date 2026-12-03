@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/api/supabase/sync_backend.dart';
 import 'package:timetrack2/app.dart';
+import 'package:timetrack2/components/controls.dart' show AppCheckbox;
 import 'package:timetrack2/l10n/app_localizations.dart';
+import 'package:timetrack2/viewmodels/selection_tree.dart';
 import 'package:timetrack2/pages/timeline_widgets.dart';
 
 import '../support/provider_harness.dart';
@@ -11,7 +13,6 @@ import 'package:timetrack2/providers/data.dart';
 import 'package:timetrack2/providers/infrastructure.dart';
 import 'package:timetrack2/utils/result.dart';
 import 'package:timetrack2/viewmodels/commands/command_invocation.dart';
-import 'package:timetrack2/viewmodels/stats/stats_models.dart';
 import 'package:timetrack2/viewmodels/stats/stats_snapshot.dart';
 import 'package:timetrack2/viewmodels/time_entry.dart';
 
@@ -86,6 +87,9 @@ Future<void> _pump(WidgetTester tester, TestStore store,
 Future<StatsSnapshot> _snapshotOf(
   TestStore store, {
   required bool includeAuto,
+  /// 固定裁剪终点：stopRunning 会新起一条未分配运行段，不钉住时刻则
+  /// 该段时长随真实时钟增长，断言不可复现。
+  DateTime? effectiveNow,
 }) async {
   final container = ProviderContainer(overrides: [
     appDatabaseProvider.overrideWithValue(store.database),
@@ -100,8 +104,11 @@ Future<StatsSnapshot> _snapshotOf(
       statsProvider(StatsQuery(
         start: dayStart,
         end: dayStart.add(const Duration(days: 1)),
-        dimension: StatsDimension.activity,
         includeAuto: includeAuto,
+        effectiveNow: effectiveNow,
+        // 空选中集 = 全未选中（新语义）；本用例造的都是未分类条目，
+        // 选中「未分配」根节点即可纳入统计。
+        selectedNodes: const {selectionUnassignedKey},
       )).future,
     );
   } finally {
@@ -527,9 +534,8 @@ void main() {
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.pie_chart_outline));
     await tester.pumpAndSettle();
-    // 维度 tab + 图表卡标题。
-    expect(find.text('主分类 · 树聚合'), findsOneWidget);
-    expect(find.text('活动'), findsAtLeastNWidgets(1));
+    // 选择树标题 + 图表卡标题。
+    expect(find.text('分类与事项'), findsOneWidget);
     expect(find.text('每日分布'), findsOneWidget);
     expect(find.text('占比分布'), findsOneWidget);
     expect(find.text('每日明细'), findsOneWidget);
@@ -541,23 +547,29 @@ void main() {
     expect(find.textContaining('尚未配置'), findsOneWidget);
     await tester.tap(find.text('暂不'));
     await tester.pumpAndSettle();
-    // 范围切"昨天" → 空态引导。
-    await tester.tap(find.text('昨天'));
+    // 造数只落在今天；默认「近 7 天」含今天，因此有数据。
+    expect(find.text('近 7 天'), findsOneWidget);
+    expect(find.text('开始记录吧'), findsNothing);
+    // 步进 ← 一次 → 切到自定义的上一段窗口（不含今天）→ 空态引导。
+    await tester.tap(find.byIcon(Icons.chevron_left_rounded).last);
     await tester.pumpAndSettle();
     expect(find.text('开始记录吧'), findsNWidgets(2)); // 空态标题 + 主按钮
     store.dispose();
   });
 
-  testWidgets('统计：维度切换到活动 + 树筛选卡折叠（紧凑）', (tester) async {
+  testWidgets('统计：选择树弹层展开显示事项（紧凑）', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
-    await _pump(tester, store);
+    await _pump(tester, store, size: const Size(800, 900));
     await tester.tap(find.byIcon(Icons.pie_chart_outline));
     await tester.pumpAndSettle();
-    // 维度切"活动"。
-    await tester.tap(find.text('活动').last);
+    // 窄屏：选择树折叠为弹层入口。
+    final entry = find.widgetWithText(OutlinedButton, '分类与事项');
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
     await tester.pumpAndSettle();
-    expect(find.text('学习'), findsAtLeastNWidgets(1));
+    expect(find.text('全选'), findsOneWidget);
+    expect(find.byType(AppCheckbox), findsAtLeastNWidgets(1));
     store.dispose();
   });
 
@@ -569,9 +581,6 @@ void main() {
     final auto = (await store.activities
             .createActivity(name: '自动备份', color: 1))
         .requireValue();
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
     final dayStart =
         DateTime(_harnessNow.year, _harnessNow.month, _harnessNow.day);
     await store.timer.switchToActivity(auto.id,
@@ -581,36 +590,38 @@ void main() {
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.pie_chart_outline));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('活动').last); // 维度 → 活动（行 id = activity:<id>）
-    await tester.pumpAndSettle();
 
-    // 默认（开关关 = 计入）：学习 10 分钟在列，自动条目也在列。
-    final included = await _snapshotOf(store, includeAuto: true);
-    expect(
-      included.rows
-          .where((r) => r.id == 'activity:${xuexi.id}')
-          .single
-          .totalDuration,
-      const Duration(minutes: 10),
+    // 默认（开关关 = 计入）：两个事项都无分类 → 合并为「未分配」组，
+    // 10 + 10 分钟（快照口径与页面图表同源）。
+    // 钉住裁剪终点到 00:20（停止时刻）：stopRunning 产生的未分配运行段
+    // 在此刻时长 0，不会把总额撑大。
+    final cutoff = dayStart.add(const Duration(minutes: 20));
+    final included = await _snapshotOf(
+      store,
+      includeAuto: true,
+      effectiveNow: cutoff,
     );
+    final includedUnassigned = included.rows
+        .firstWhere((r) => r.id == selectionUnassignedKey);
+    expect(includedUnassigned.totalDuration, const Duration(minutes: 20));
     expect(
-      included.rows.where((r) => r.id == 'activity:${auto.id}'),
-      isNotEmpty,
+      includedUnassigned.count,
+      2,
       reason: '开关默认关 = 自动条目计入聚合（极性回归锁）',
     );
 
     // 勾选「排除自动条目」→ 自动剔除，明细/图表/聚合行同口径。
     await tester.tap(find.text('排除自动条目'));
     await tester.pumpAndSettle();
-    final excluded = await _snapshotOf(store, includeAuto: false);
-    expect(excluded.rows.where((r) => r.id == 'activity:${auto.id}'), isEmpty);
-    expect(
-      excluded.rows
-          .where((r) => r.id == 'activity:${xuexi.id}')
-          .single
-          .totalDuration,
-      const Duration(minutes: 10),
+    final excluded = await _snapshotOf(
+      store,
+      includeAuto: false,
+      effectiveNow: cutoff,
     );
+    final excludedUnassigned = excluded.rows
+        .firstWhere((r) => r.id == selectionUnassignedKey);
+    expect(excludedUnassigned.totalDuration, const Duration(minutes: 10));
+    expect(excludedUnassigned.count, 1);
     store.dispose();
   });
 
@@ -721,16 +732,10 @@ void main() {
     expect(find.text('总时长'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // 统计：默认树维度（StTreeRow 紧凑两行）+ 维度/范围分段（Wrap）无溢出。
+    // 统计：紧凑档选择入口 + 图表卡无溢出。
     await tester.tap(find.byIcon(Icons.pie_chart_outline));
     await tester.pumpAndSettle();
-    expect(find.text('主分类 · 树聚合'), findsOneWidget);
     expect(find.text('排除自动条目'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    // 维度切"活动"（segmented Wrap 换行路径）仍无溢出。
-    await tester.tap(find.text('活动').last);
-    await tester.pumpAndSettle();
     expect(find.text('写代码'), findsAtLeastNWidgets(1));
     expect(tester.takeException(), isNull);
     store.dispose();

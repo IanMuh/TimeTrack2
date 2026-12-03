@@ -1,8 +1,9 @@
 ﻿import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/providers/data.dart';
+import 'package:timetrack2/providers/engines.dart';
 import 'package:timetrack2/providers/foundation.dart';
 import 'package:timetrack2/utils/date_time_ext.dart';
-import 'package:timetrack2/viewmodels/stats/stats_models.dart';
+import 'package:timetrack2/viewmodels/selection_tree.dart';
 
 import '../support/provider_harness.dart';
 
@@ -10,7 +11,7 @@ void main() {
   // TestStore 装配 TrayService：MethodChannel 处理器注册需要 Binding。
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('statsProvider（Riverpod B3）', () {
+  group('statsProvider（选择树混合粒度）', () {
     test('聚合 + 排除自动开关极性：默认计入，关闭后自动条目剔除', () async {
       final container = createTestContainer();
       await pumpAppStore(container);
@@ -19,7 +20,6 @@ void main() {
       final activities = await container.read(activitiesProvider.future);
       final xuexi = activities.firstWhere((a) => a.name == '学习');
 
-      // 手动 09:00-10:00（学习，60 分钟）。
       final manual = await repo.createManualEntry(
         activityId: xuexi.id,
         startAt: today.add(const Duration(hours: 9)),
@@ -28,7 +28,6 @@ void main() {
       );
       expect(manual.isSuccess, isTrue);
 
-      // 自动 10:00-10:20（自动备份，20 分钟；isAuto 落库）。
       final auto = (await container
               .read(activityRepositoryProvider)
               .createActivity(name: '自动备份', color: 1))
@@ -45,33 +44,114 @@ void main() {
       StatsQuery query({required bool includeAuto}) => StatsQuery(
             start: today,
             end: today.add(const Duration(days: 1)),
-            dimension: StatsDimension.activity,
+            // 两个活动都无分类 → 选中「未分配」根节点即纳入统计。
             includeAuto: includeAuto,
+            selectedNodes: {selectionUnassignedKey},
           );
 
       final included =
           await container.read(statsProvider(query(includeAuto: true)).future);
-      expect(
-        included.rows.firstWhere((r) => r.id == 'activity:${xuexi.id}')
-            .totalDuration,
-        const Duration(hours: 1),
-      );
-      expect(
-        included.rows.where((r) => r.id == 'activity:${auto.id}'),
-        isNotEmpty,
-        reason: '开关默认关 = 自动条目计入聚合（极性回归锁）',
-      );
       expect(included.totalDuration, const Duration(hours: 1, minutes: 20));
+      expect(
+        included.rows.fold<Duration>(Duration.zero, (s, r) => s + r.totalDuration),
+        const Duration(hours: 1, minutes: 20),
+      );
+      // 未分类：两个活动合成一组，条数为 2。
+      final unassigned =
+          included.rows.firstWhere((r) => r.id == selectionUnassignedKey);
+      expect(unassigned.count, 2);
 
       final excluded = await container
           .read(statsProvider(query(includeAuto: false)).future);
-      expect(excluded.rows.where((r) => r.id == 'activity:${auto.id}'), isEmpty);
-      expect(
-        excluded.rows.firstWhere((r) => r.id == 'activity:${xuexi.id}')
-            .totalDuration,
-        const Duration(hours: 1),
-      );
       expect(excluded.totalDuration, const Duration(hours: 1));
+      final excludedUnassigned =
+          excluded.rows.firstWhere((r) => r.id == selectionUnassignedKey);
+      expect(excludedUnassigned.count, 1, reason: '自动条目应被剔除');
+    });
+
+    test('勾选事项键 → 该事项单独成组；调用方可从树取到该键', () async {
+      final container = createTestContainer();
+      await pumpAppStore(container);
+      final today = DateTime.now().startOfDay;
+      final repo = container.read(timeEntryRepositoryProvider);
+
+      // 两个分类各一个活动，各记 1 小时。
+      final cat = (await container
+              .read(statsRepositoryProvider)
+              .categories
+              .createCategory(name: '工作', color: 0xff4f46e5))
+          .requireValue();
+      final act = (await container
+              .read(activityRepositoryProvider)
+              .createActivity(name: '写代码', color: 0xff2563eb))
+          .requireValue();
+      await container
+          .read(categoryStoreProvider)
+          .setActivityCategories(activityId: act.id, primaryCategoryId: cat.id);
+
+      await repo.createManualEntry(
+        activityId: act.id,
+        startAt: today.add(const Duration(hours: 9)),
+        endAt: today.add(const Duration(hours: 10)),
+        note: '',
+      );
+      container.read(dataRevisionProvider.notifier).bump();
+      await container.read(categoryStoreProvider).reload();
+
+      final treeQuery = StatsTreeQuery(
+        start: today,
+        end: today.add(const Duration(days: 1)),
+        includeAuto: true,
+      );
+      final tree = await container.read(statsTreeProvider(treeQuery).future);
+      final work = tree.firstWhere(
+        (n) => n.key == selectionCategoryKey(cat.id),
+      );
+      expect(work.children.single.label, '写代码');
+      expect(work.children.single.key, selectionActivityKey(act.id));
+
+      // 只勾选事项键 → 分片是事项而不是分类。
+      final query = StatsQuery(
+        start: today,
+        end: today.add(const Duration(days: 1)),
+        includeAuto: true,
+        selectedNodes: {selectionActivityKey(act.id)},
+      );
+      final snapshot = await container.read(statsProvider(query).future);
+      expect(snapshot.rows.single.id, selectionActivityKey(act.id));
+      expect(snapshot.rows.single.totalDuration, const Duration(hours: 1));
+    });
+
+    test('按日堆叠：跨两天分别成柱段', () async {
+      final container = createTestContainer();
+      await pumpAppStore(container);
+      final today = DateTime.now().startOfDay;
+      final repo = container.read(timeEntryRepositoryProvider);
+      final activities = await container.read(activitiesProvider.future);
+      final target = activities.firstWhere((a) => !a.isUnassigned);
+
+      for (final dayOffset in [0, 1]) {
+        final day = today.subtract(Duration(days: dayOffset));
+        await repo.createManualEntry(
+          activityId: target.id,
+          startAt: day.add(const Duration(hours: 9)),
+          endAt: day.add(const Duration(hours: 10)),
+          note: '',
+        );
+      }
+
+      final snapshot = await container.read(
+        statsProvider(StatsQuery(
+          start: today.subtract(const Duration(days: 1)),
+          end: today.add(const Duration(days: 1)),
+          includeAuto: true,
+          selectedNodes: {selectionUnassignedKey},
+        )).future,
+      );
+      expect(snapshot.barDays, hasLength(2));
+      expect(snapshot.barDays.first.day, today.subtract(const Duration(days: 1)));
+      expect(snapshot.barDays.last.day, today);
+      expect(snapshot.barDays.last.total, const Duration(hours: 1));
     });
 
     test('写库 + bump 修订号 → 同键统计重新计算（无需换 query）', () async {
@@ -81,11 +161,10 @@ void main() {
       final query = StatsQuery(
         start: today,
         end: today.add(const Duration(days: 1)),
-        dimension: StatsDimension.activity,
         includeAuto: true,
+        selectedNodes: {selectionUnassignedKey},
       );
 
-      // keepAlive 一个监听：family 键不变时才能观察失效重算。
       final sub = container.listen(statsProvider(query), (_, _) {});
       addTearDown(sub.close);
 
@@ -107,20 +186,48 @@ void main() {
       container.read(dataRevisionProvider.notifier).bump();
 
       final refreshed = await container.read(statsProvider(query).future);
-      expect(refreshed.rows, hasLength(1));
-      expect(refreshed.rows.single.id, 'activity:${target.id}');
       expect(refreshed.totalDuration, const Duration(hours: 1));
+      expect(refreshed.rows.single.id, selectionUnassignedKey);
     });
 
-    test('StatsQuery 值键：过滤集合顺序无关、空集与 null 等价', () {
+    test('空选中集 → 统计为空（清空选择的语义）', () async {
+      final container = createTestContainer();
+      await pumpAppStore(container);
+      final today = DateTime.now().startOfDay;
+      final activities = await container.read(activitiesProvider.future);
+      final target = activities.firstWhere((a) => !a.isUnassigned);
+      await container.read(timeEntryRepositoryProvider).createManualEntry(
+            activityId: target.id,
+            startAt: today.add(const Duration(hours: 9)),
+            endAt: today.add(const Duration(hours: 10)),
+            note: '',
+          );
+
+      final snapshot = await container.read(
+        statsProvider(StatsQuery(
+          start: today,
+          end: today.add(const Duration(days: 1)),
+          includeAuto: true,
+          selectedNodes: const {},
+        )).future,
+      );
+      expect(snapshot.rows, isEmpty);
+      expect(snapshot.totalDuration, Duration.zero);
+      // 柱图仍按范围补齐空日（每根柱高度为 0），但不含任何事项段。
+      for (final day in snapshot.barDays) {
+        expect(day.total, Duration.zero);
+        expect(day.segments, isEmpty);
+      }
+    });
+
+    test('StatsQuery 值键：选中集顺序无关、空集与 null 等价', () {
       final start = DateTime(2026, 10, 23);
       final end = start.add(const Duration(days: 1));
       StatsQuery q(Set<String>? ids) => StatsQuery(
             start: start,
             end: end,
-            dimension: StatsDimension.activity,
             includeAuto: true,
-            categoryFilterIds: ids,
+            selectedNodes: ids,
           );
 
       expect(q({'a', 'b'}), q({'b', 'a'}));
@@ -128,6 +235,18 @@ void main() {
       expect(q(null), q(<String>{}));
       expect(q(null), isNot(q({'a'})));
     });
+
+    test('StatsTreeQuery 值键：范围/开关变化即换键', () {
+      final start = DateTime(2026, 10, 23);
+      final end = start.add(const Duration(days: 1));
+      expect(
+        StatsTreeQuery(start: start, end: end, includeAuto: true),
+        StatsTreeQuery(start: start, end: end, includeAuto: true),
+      );
+      expect(
+        StatsTreeQuery(start: start, end: end, includeAuto: true),
+        isNot(StatsTreeQuery(start: start, end: end, includeAuto: false)),
+      );
+    });
   });
 }
-
