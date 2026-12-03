@@ -115,13 +115,10 @@ class _ActivityCategoryManagerDialogState
   }
 
   String _categoryPath(ActivityCategory category) {
-    final byId = {for (final c in _model.categories) c.id: c};
-    final names = <String>[
-      for (final id in _model.ancestorChain[category.id] ?? const <String>[])
-        if (byId[id] != null) byId[id]!.name,
-      category.name,
-    ];
-    return names.join(' / ');
+    // 模型自带名字链（根 → 自身）；缺失时退回自身名。
+    final chain = _model.categoryNameChain[category.id];
+    if (chain != null && chain.isNotEmpty) return chain.join(' / ');
+    return category.name;
   }
 
   Future<void> _reload() async {

@@ -1,317 +1,18 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
-import '../components/controls.dart' show AppCheckbox;
-import '../components/tnum_text.dart';
+import '../components/tnum_text.dart' show formatDurationCn;
 import '../l10n/app_localizations.dart';
-import '../utils/day_metrics.dart' show formatHm;
-import '../viewmodels/activity_category.dart';
-import '../viewmodels/stats/stats_models.dart';
+import '../viewmodels/stats/stats_snapshot.dart';
 
-/// 统计页子件（对照 design/stats.html：筛选树卡 / 树聚合行 / 图表卡 / 明细表）。
+/// 统计页子件（图表卡 / 明细行）。
 
-/// 树形分类筛选行（递归缩进 + 展开 + 复选）。
-class StFilterTree extends StatelessWidget {
-  const StFilterTree({
-    super.key,
-    required this.l10n,
-    required this.roots,
-    required this.childrenByParent,
-    required this.selected,
-    required this.expanded,
-    required this.onToggleSelect,
-    required this.onToggleExpand,
-    required this.onAll,
-    required this.onNone,
-  });
-
-  final AppLocalizations l10n;
-  final List<ActivityCategory> roots;
-  final Map<String?, List<ActivityCategory>> childrenByParent;
-  final Set<String> selected;
-  final Set<String> expanded;
-  final ValueChanged<String> onToggleSelect;
-  final ValueChanged<String> onToggleExpand;
-  final VoidCallback onAll;
-  final VoidCallback onNone;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              l10n.stFilterTitle,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            const Spacer(),
-            TextButton(onPressed: onAll, child: Text(l10n.stFilterAll)),
-            TextButton(onPressed: onNone, child: Text(l10n.stFilterNone)),
-          ],
-        ),
-        ..._nodes(roots, 0, scheme),
-      ],
-    );
-  }
-
-  List<Widget> _nodes(
-    List<ActivityCategory> list,
-    int depth,
-    ColorScheme scheme,
-  ) {
-    return [
-      for (final c in list) ...[
-        Row(
-          children: [
-            SizedBox(
-              width: 16 + depth * 14.0,
-              child: (childrenByParent[c.id] ?? const []).isEmpty
-                  ? null
-                  : InkWell(
-                      onTap: () => onToggleExpand(c.id),
-                      child: Icon(
-                        expanded.contains(c.id)
-                            ? Icons.keyboard_arrow_down_rounded
-                            : Icons.keyboard_arrow_right_rounded,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-            ),
-            AppCheckbox(
-              checked: selected.contains(c.id),
-              size: 16,
-              onChanged: (_) => onToggleSelect(c.id),
-            ),
-            const SizedBox(width: 6),
-            ActivityColorDot(Color(c.color), size: 8, ringWidth: 0),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                c.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5),
-              ),
-            ),
-          ],
-        ),
-        if (expanded.contains(c.id))
-          ..._nodes(childrenByParent[c.id] ?? const [], depth + 1, scheme),
-      ],
-    ];
-  }
-}
-
-/// 树聚合行（契约"树统计覆盖全屏宽"：紧凑档字段换行保层级）。
-///
-/// 下钻（方案 §5「行点击下钻/筛选，与左侧筛选树选中态同步」）：
-/// [onDrillDown] 非空时整行可点——只对分类维度行传入（活动行/时长区间行
-/// 没有对应的筛选目标，保持 inert，不做假的点击反馈）；[selected] 反映该行
-/// 分类是否已在筛选集里，与左侧筛选树共用同一 `_selectedCategories`。
-class StTreeRow extends StatelessWidget {
-  const StTreeRow({
-    super.key,
-    required this.row,
-    required this.totalDuration,
-    required this.collapsed,
-    required this.onToggle,
-    this.onDrillDown,
-    this.selected = false,
-  });
-
-  final StatsGroupRow row;
-  final Duration totalDuration;
-  final bool collapsed;
-  final VoidCallback onToggle;
-  final VoidCallback? onDrillDown;
-  final bool selected;
-
-  /// 行高（方案 §5：日明细/聚合行统一 40）。
-  static const double rowHeight = 40;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final ratio = totalDuration.inMilliseconds == 0
-        ? 0.0
-        : row.totalDuration.inMilliseconds / totalDuration.inMilliseconds;
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 紧凑档（可用宽 <480）改两行：占比条不再固定 140px——单行固定
-          // 部分（条+%+时长+条数）在 320 窗口必溢出；层级信息两行均保留
-          //（契约 L113"紧凑档不得丢弃层级信息"）。
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 480;
-              final indent = SizedBox(width: row.depth * 16.0);
-              final label = Expanded(
-                child: Text(
-                  row.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: row.depth == 0 || selected
-                        ? FontWeight.w600
-                        : FontWeight.w500,
-                    color: selected ? scheme.primary : null,
-                  ),
-                ),
-              );
-              final duration = TnumText(
-                formatHm(row.totalDuration),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              );
-              if (compact) {
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        indent,
-                        Icon(
-                          collapsed
-                              ? Icons.keyboard_arrow_right_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          size: 14,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 4),
-                        ActivityColorDot(
-                          Color(row.color),
-                          size: 8,
-                          ringWidth: 0,
-                        ),
-                        const SizedBox(width: 8),
-                        label,
-                        const SizedBox(width: 12),
-                        duration,
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Padding(
-                      padding: EdgeInsets.only(left: row.depth * 16.0 + 18),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ActivityColorBar2(
-                              Color(row.color),
-                              ratio: ratio,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          TnumText(
-                            '${(ratio * 100).toStringAsFixed(0)}%',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            l10n.stCountShort(row.count),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  indent,
-                  Icon(
-                    collapsed
-                        ? Icons.keyboard_arrow_right_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 4),
-                  ActivityColorDot(Color(row.color), size: 8, ringWidth: 0),
-                  const SizedBox(width: 8),
-                  label,
-                  const SizedBox(width: 12),
-                  // 占比条弹性（方案 §5）：不再固定 140px，按剩余宽度伸缩，
-                  // 与「名称缩进 + 时长 + 次数」共享同一行宽。
-                  Expanded(
-                    flex: 2,
-                    child: ActivityColorBar2(Color(row.color), ratio: ratio),
-                  ),
-                  const SizedBox(width: 8),
-                  TnumText(
-                    '${(ratio * 100).toStringAsFixed(0)}%',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  duration,
-                  const SizedBox(width: 10),
-                  Text(
-                    l10n.stCountShort(row.count),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-
-    final drillDown = onDrillDown;
-    if (drillDown == null) {
-      return Padding(
-        // 紧凑档两行内容更高，用 minHeight 而非固定高，避免文字缩放时裁切。
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: content,
-      );
-    }
-    return Material(
-      color: selected
-          ? scheme.primaryContainer.withValues(alpha: 0.35)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        onTap: drillDown,
-        borderRadius: BorderRadius.circular(6),
-        // 运行时约束最小行高 40，紧凑档两行时自动撑高。
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: rowHeight - 8),
-          child: content,
-        ),
-      ),
-    );
-  }
-}
-
-/// 占比条（与 components 版一致——stats 内联避免跨页依赖色值换算）。
+/// 占比条（弹性宽度）。
 class ActivityColorBar2 extends StatelessWidget {
   const ActivityColorBar2(
     this.color, {
@@ -349,105 +50,422 @@ class ActivityColorBar2 extends StatelessWidget {
   }
 }
 
-/// 每日分布柱状图（fl_chart；深浅主题适配刻度/网格）。
-class StDailyBarChart extends StatelessWidget {
-  const StDailyBarChart({super.key, required this.days, required this.values});
+/// 每日分布柱状图（fl_chart 堆叠柱：一天一柱，柱内按事项分段着色）。
+///
+/// 设计要点：
+/// - **按事项堆叠**：每段的颜色取自事项色快照，一天的时间去向一眼可见；
+/// - **图例**：卡片底部 Wrap 色点 + 事项名（与环图同一视觉语言）；
+/// - **y 轴固定 0–24 时**：一天最多 24 小时，用满格刻度才能直观读出"还差多少"；
+///   自适应上界（如 19h 数据→22h 轴）会让读者误以为那是当天总量；
+/// - **按段悬浮**：指针落在哪一段就只显示那一段的事项与时长，不弹全量清单；
+/// - **x 轴标签自适应抽稀**：实测 `M/d` 宽度，槽宽不足时按步长隔天显示。
+class StDailyBarChart extends StatefulWidget {
+  const StDailyBarChart({
+    super.key,
+    required this.days,
+    this.legendLimit = 8,
+  });
 
-  final List<DateTime> days;
-  final List<Duration> values;
+  final List<StatsBarDay> days;
+
+  /// 图例最多显示几个事项（其余归入「其他」段）。
+  final int legendLimit;
+
+  @override
+  State<StDailyBarChart> createState() => _StDailyBarChartState();
+}
+
+class _StDailyBarChartState extends State<StDailyBarChart> {
+  /// 悬浮命中的 (日索引, 段索引)；null = 未悬浮。
+  ///
+  /// 段索引用于高亮与 tooltip 内容；日索引只用于高亮时定位到具体那根柱
+  /// （fl_chart 的 `getTooltipItem` 拿不到 `touchedStackItemIndex`，故由
+  /// `touchCallback` 记录）。
+  (int, int)? _hovered;
+
+  /// 最近一次指针的本地坐标（用于把标签放在指针左右侧）。
+  Offset? _hoverPos;
+
+  /// y 轴满格 24 小时（分钟）。
+  static const double _dayMinutes = 24 * 60;
+
+  /// y 轴标签占宽：fl_chart 的 touchLocation 原点在绘图区，需补回这段偏移。
+  static const double _axisReservedSize = 42;
+
+  List<StatsBarDay> get _days => widget.days;
+  int get _legendLimit => widget.legendLimit;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final grid = dark ? const Color(0x33ffffff) : const Color(0x22000000);
     final label = dark ? const Color(0x99ffffff) : const Color(0x99000000);
-    final maxV = values.fold<double>(
-      0,
-      (m, v) => v.inMinutes > m ? v.inMinutes.toDouble() : m,
-    );
-    return SizedBox(
-      height: 240,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // 柱宽按可用宽均分（方案 §5）：扣除 y 轴 42 + 两侧留白后每组等分，
-          // 夹在 4–28 之间——单日时不会出现一根 200px 宽的木桩，30 天时也
-          // 不会细到看不见。
-          final slot =
-              (constraints.maxWidth - 42 - 16) / math.max(values.length, 1);
-          final barWidth = (slot * 0.62).clamp(4.0, 28.0);
-          return BarChart(
-            BarChartData(
-              alignment: BarChartAlignment.spaceAround,
-              maxY: maxV <= 0 ? 60 : maxV * 1.15,
-              gridData: FlGridData(
-                show: true,
-                drawVerticalLine: false,
-                horizontalInterval: maxV <= 0 ? 30 : (maxV / 4),
-                getDrawingHorizontalLine: (v) =>
-                    FlLine(color: grid, strokeWidth: 1),
-              ),
-              titlesData: FlTitlesData(
-                leftTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 42,
-                    getTitlesWidget: (v, meta) => SideTitleWidget(
-                      meta: meta,
-                      child: Text(
-                        _hmLabel(v),
-                        style: TextStyle(fontSize: 10, color: label),
-                      ),
-                    ),
+    final l10n = AppLocalizations.of(context)!;
+    final days = _days;
+
+    if (days.isEmpty) {
+      return SizedBox(
+        height: 240,
+        child: Center(
+          child: Text(
+            l10n.stEmpty,
+            style: TextStyle(fontSize: 12, color: label),
+          ),
+        ),
+      );
+    }
+
+    // 图例：全范围累计 top N 事项（按出现顺序取首次），「其他」不单列。
+    final legend = <(String, int)>[];
+    final seen = <String>{};
+    for (final day in days) {
+      for (final seg in day.segments) {
+        if (seg.label == l10n.stLegendOther) continue;
+        if (seen.add(seg.label)) legend.add((seg.label, seg.color));
+        if (legend.length >= _legendLimit) break;
+      }
+      if (legend.length >= _legendLimit) break;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 240,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 柱宽按可用宽均分（扣除 y 轴 42 + 两侧留白），夹在 4–28。
+              final slot =
+                  (constraints.maxWidth - 42 - 16) / math.max(days.length, 1);
+              final barWidth = (slot * 0.62).clamp(4.0, 28.0);
+              final labelStep = _labelStep(
+                context,
+                slotWidth: slot,
+                hasMultipleDays: days.length > 1,
+              );
+              final chart = BarChart(
+                BarChartData(
+                  alignment: BarChartAlignment.spaceAround,
+                  // 固定 24h 满格：轴跨度恒定，柱高可直接读出"用了多少/还剩多少"。
+                  minY: 0,
+                  maxY: _dayMinutes,
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    // 每 4 小时一条，读刻度不用心算。
+                    horizontalInterval: 4 * 60,
+                    getDrawingHorizontalLine: (v) =>
+                        FlLine(color: grid, strokeWidth: 1),
                   ),
-                ),
-                bottomTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    getTitlesWidget: (i, meta) => SideTitleWidget(
-                      meta: meta,
-                      child: Text(
-                        DateFormat(
-                          'M/d',
-                          'zh',
-                        ).format(days[i.toInt().clamp(0, days.length - 1)]),
-                        style: TextStyle(fontSize: 10, color: label),
+                  // fl_chart 的网格遍历是 (minY, maxY) **开区间**，0h 与 24h
+                  // 这两条边界线永远不会被画出来。用 extraLines 显式补上，
+                  // 让满格轴有上下封口。
+                  extraLinesData: ExtraLinesData(
+                    horizontalLines: [
+                      HorizontalLine(
+                        y: 0,
+                        color: grid,
+                        strokeWidth: 1,
                       ),
-                    ),
-                  ),
-                ),
-                topTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                rightTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-              ),
-              borderData: FlBorderData(show: false),
-              barGroups: [
-                for (var i = 0; i < values.length; i++)
-                  BarChartGroupData(
-                    x: i,
-                    barRods: [
-                      BarChartRodData(
-                        toY: values[i].inMinutes.toDouble(),
-                        width: barWidth,
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(4),
-                        ),
-                        color: const Color(0xff4f46e5),
+                      HorizontalLine(
+                        y: _dayMinutes,
+                        color: grid,
+                        strokeWidth: 1,
                       ),
                     ],
                   ),
-              ],
+                  barTouchData: BarTouchData(
+                    touchCallback: _onTouch,
+                    // 关闭内置 tooltip：它只能画在柱顶上方（TooltipDirection
+                    // 只有 top/bottom/auto），会挡住相邻的柱段。改由本组件用
+                    // Stack 在指针**左右侧**画标签。
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipItem: (g, gi, r, ri) => null,
+                    ),
+                  ),
+                  titlesData: FlTitlesData(
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 42,
+                        interval: 4 * 60,
+                        getTitlesWidget: (v, meta) => SideTitleWidget(
+                          meta: meta,
+                          child: Text(
+                            _hourLabel(v),
+                            style: TextStyle(fontSize: 10, color: label),
+                          ),
+                        ),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 26,
+                        getTitlesWidget: (i, meta) {
+                          final index = i.toInt();
+                          if (index < 0 || index >= days.length) {
+                            return const SizedBox.shrink();
+                          }
+                          // 抽稀：非步长整数倍的日期不画标签，避免多日范围重叠。
+                          if (days.length > 1 && index % labelStep != 0) {
+                            return const SizedBox.shrink();
+                          }
+                          return SideTitleWidget(
+                            meta: meta,
+                            child: Text(
+                              DateFormat(
+                                'M/d',
+                                'zh',
+                              ).format(days[index].day),
+                              style: TextStyle(fontSize: 10, color: label),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                  ),
+                  borderData: FlBorderData(show: false),
+                  barGroups: [
+                    for (var i = 0; i < days.length; i++)
+                      BarChartGroupData(
+                        x: i,
+                        barRods: [
+                          _rod(
+                            days[i],
+                            barWidth,
+                            // 只对命中那一日传入段索引，其余日照常绘制。
+                            hoveredSegment: _hovered?.$1 == i ? _hovered!.$2 : null,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              );
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  chart,
+                  if (_hovered != null) _hoverLabel(context, constraints, dark),
+                ],
+              );
+            },
+          ),
+        ),
+        if (legend.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            children: [
+              for (final item in legend)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ActivityColorDot(Color(item.$2), size: 8, ringWidth: 0),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 104),
+                      child: Text(
+                        item.$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 悬浮/点按：记录命中的 (日索引, 段索引)；移出或抬指即清空。
+  ///
+  /// 两件事都由这一处状态驱动：
+  /// - **高亮**：命中的段提亮描边、其余段变淡（自绘，见 [_rod]）；
+  /// - **tooltip 内容**：只显示该段。
+  ///
+  /// fl_chart 的 `getTooltipItem` 回调拿不到 `touchedStackItemIndex`，
+  /// 只能从这里记录。显示/隐藏本身由内置 handler 负责，不要手动传
+  /// `showingTooltipIndicators`（会被覆盖）。
+  void _onTouch(FlTouchEvent event, BarTouchResponse? response) {
+    final spot = response?.spot;
+    final next = (event.isInterestedForInteractions &&
+            spot != null &&
+            spot.touchedStackItemIndex >= 0)
+        ? (spot.touchedBarGroupIndex, spot.touchedStackItemIndex)
+        : null;
+    final nextPos = response?.touchLocation;
+    // 位置也要跟着更新：同一段内鼠标移动时命中的段没变，但标签需要跟着指针走。
+    final moved = next != null &&
+        nextPos != null &&
+        (nextPos - (_hoverPos ?? Offset.zero)).distanceSquared > 1;
+    if (next != _hovered || moved) {
+      setState(() {
+        _hovered = next;
+        _hoverPos = next == null ? null : nextPos;
+      });
+    }
+  }
+
+  /// 悬浮标签：画在指针左右侧（不画在柱顶上方，避免挡住相邻柱段）。
+  ///
+  /// 优先右侧、空间不足翻到左侧；垂直居中并夹在容器内。标签只有两三行
+  /// 短文本，用固定宽度估算即可，无需精确测量。
+  Widget _hoverLabel(
+    BuildContext context,
+    BoxConstraints constraints,
+    bool dark,
+  ) {
+    final hovered = _hovered!;
+    final day = _days[hovered.$1];
+    final pos = _hoverPos;
+    const labelWidth = 150.0;
+    const labelHeight = 46.0;
+    const gap = 14.0;
+    final maxLeft = math.max(0.0, constraints.maxWidth - labelWidth);
+    // fl_chart 的 touchLocation 以**绘图区**左上角为原点，不含左侧轴标签
+    // （reservedSize 42）；补回来才是 Stack 内的真实 x。
+    final anchorX = (pos?.dx ?? constraints.maxWidth / 2) + _axisReservedSize;
+    // 右侧放得下就放右侧，否则翻到左侧。
+    final toRight = anchorX + gap + labelWidth <= constraints.maxWidth;
+    final left = (toRight ? anchorX + gap : anchorX - gap - labelWidth)
+        .clamp(0.0, maxLeft)
+        .toDouble();
+    final anchorY = pos?.dy ?? labelHeight;
+    final top = (anchorY - labelHeight / 2)
+        .clamp(0.0, math.max(0.0, 240 - labelHeight))
+        .toDouble();
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: Container(
+          width: labelWidth,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xf227272a) : const Color(0xf2f4f4f5),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: (dark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.08),
             ),
-          );
-        },
+          ),
+          child: Text(
+            statsBarSegmentTooltip(day, hovered.$2),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.45,
+              fontWeight: FontWeight.w500,
+              color: dark ? const Color(0xffe4e4e7) : const Color(0xff27272a),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  static String _hmLabel(double minutes) {
-    final h = minutes ~/ 60;
+  /// 单日柱：按段累计 fromY/toY，顶部圆角靠 [BarChartRodData.borderRadius]。
+  ///
+  /// [hoveredSegment] 非空且属于本日时，只给该段加描边作为悬浮反馈。
+  ///
+  /// ⚠️ **不要压暗其余段**：深色主题下降低 alpha 会让颜色整体发暗发灰
+  /// （橙色变土黄、绿色变墨绿），读者会误以为数据变了。悬浮反馈只做
+  /// 局部描边，不改动任何既有颜色。
+  BarChartRodData _rod(
+    StatsBarDay day,
+    double width, {
+    int? hoveredSegment,
+  }) {
+    if (day.segments.isEmpty) {
+      return BarChartRodData(
+        toY: 0,
+        width: width,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+        color: const Color(0xff4f46e5),
+      );
+    }
+    final stacks = <BarChartRodStackItem>[];
+    var cursor = 0.0;
+    for (var i = 0; i < day.segments.length; i++) {
+      final seg = day.segments[i];
+      final next = cursor + seg.duration.inMinutes.toDouble();
+      final isHovered = hoveredSegment == i;
+      stacks.add(
+        BarChartRodStackItem(
+          cursor,
+          next,
+          Color(seg.color),
+          borderSide: isHovered
+              ? BorderSide(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  width: 1.5,
+                )
+              : BorderSide.none,
+        ),
+      );
+      cursor = next;
+    }
+    return BarChartRodData(
+      toY: cursor,
+      width: width,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+      // rodStackItems 会在 rod 底色上逐段裁剪绘制；底色取末段色，
+      // 避免极短柱（段高不足 1px）露出无关的紫色底。
+      color: Color(day.segments.last.color),
+      rodStackItems: stacks,
+    );
+  }
+
+  /// y 轴刻度：整点小时（0h / 4h / … / 24h）。
+  static String _hourLabel(double minutes) {
+    final h = (minutes / 60).round();
     return '${h}h';
   }
+
+  /// x 轴标签步长：实测 `M/d` 宽度 + 间距后，槽宽能放几个就隔几个。
+  ///
+  /// 单日范围恒为 1；实测宽度随字号/缩放变化，故每次布局用当前
+  /// textScaler 量一次，而不是按天数写死上限。
+  static int _labelStep(
+    BuildContext context, {
+    required double slotWidth,
+    required bool hasMultipleDays,
+  }) {
+    if (!hasMultipleDays || slotWidth <= 0) return 1;
+    final painter = TextPainter(
+      text: const TextSpan(
+        text: '00/00',
+        style: TextStyle(fontSize: 10),
+      ),
+      textDirection: ui.TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final needed = painter.width + 8;
+    painter.dispose();
+    final step = (needed / slotWidth).ceil();
+    return step < 1 ? 1 : step;
+  }
+}
+
+/// 单段 tooltip 文案：只显示该段的事项与时长（不含当日总量）。
+///
+/// 悬浮某段时读者只关心"这一段是什么、多久"，弹全量清单反而挡住图。
+/// 做成顶层纯函数便于单测——fl_chart 的 tooltip 是 canvas 绘制，
+/// widget 测试读不到文字。
+String statsBarSegmentTooltip(StatsBarDay day, int segmentIndex) {
+  final seg = day.segments[segmentIndex];
+  return '${seg.label}\n${formatDurationCn(seg.duration)}';
 }

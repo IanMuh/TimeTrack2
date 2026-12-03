@@ -386,7 +386,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       categories: category.all,
       descendantsOf: category.descendantsOf,
       childrenByParent: category.childrenByParent,
-      ancestorChain: category.ancestorChains,
+      categoryNameChain: category.categoryNameChains,
       primaryCategoryIdByActivity: primary,
       categoryIdsByActivity: all,
     );

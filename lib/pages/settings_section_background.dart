@@ -709,7 +709,7 @@ class _RuleFormDialogState extends ConsumerState<RuleFormDialog> {
       categories: category.all,
       descendantsOf: category.descendantsOf,
       childrenByParent: category.childrenByParent,
-      ancestorChain: category.ancestorChains,
+      categoryNameChain: category.categoryNameChains,
       primaryCategoryIdByActivity: primary,
       categoryIdsByActivity: all,
     );

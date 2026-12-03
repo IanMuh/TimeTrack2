@@ -293,55 +293,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stats => 'Stats';
 
   @override
-  String statsSubtitle(Object range) {
-    return 'Range: $range';
-  }
-
-  @override
-  String get todayLabel => 'Today';
-
-  @override
-  String get yesterday => 'Yesterday';
-
-  @override
-  String get lastWeek => 'Last week';
-
-  @override
-  String get customDay => 'Custom day';
-
-  @override
-  String get statsDimension => 'Dimension';
-
-  @override
-  String get activityDimension => 'By activity';
-
-  @override
-  String get primaryCategoryDimension => 'By primary category';
-
-  @override
-  String get durationBucketDimension => 'By duration bucket';
-
-  @override
-  String get categoryDurationDimension => 'Category × bucket';
-
-  @override
-  String get dailyTotal => 'Daily totals';
-
-  @override
-  String get dailyTotalHint => 'Per-day totals within range';
-
-  @override
-  String distributionChartTitle(Object range) {
-    return '$range distribution';
-  }
-
-  @override
-  String get activityColorLegend => 'Colors map to activities';
-
-  @override
-  String get statsCountTimes => ' ×';
-
-  @override
   String get settings => 'Settings';
 
   @override
@@ -1435,10 +1386,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get logSync => 'Sync';
 
   @override
-  String get stRangeToday => 'Today';
+  String get stRangeLast7Days => 'Last 7 days';
 
   @override
-  String get stRangeYesterday => 'Yesterday';
+  String get stRangeThisMonth => 'This month';
 
   @override
   String get stRangeThisWeek => 'This week';
@@ -1448,21 +1399,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get stRangeCustom => 'Custom';
-
-  @override
-  String get stDimActivity => 'Activity';
-
-  @override
-  String get stDimTree => 'Category tree';
-
-  @override
-  String get stDimBucket => 'Duration buckets';
-
-  @override
-  String get stDimCross => 'Category × duration';
-
-  @override
-  String get stFilterTitle => 'Category filter';
 
   @override
   String get stFilterAll => 'All';
@@ -1476,8 +1412,24 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get stFilterDrillHint =>
-      'Click a category row to add it to the filter';
+  String get stSelectionTitle => 'Categories & activities';
+
+  @override
+  String get stSelectionHint =>
+      'Checked activities get their own slice; a category alone groups its activities';
+
+  @override
+  String get unitHour => 'h';
+
+  @override
+  String get unitMinute => 'm';
+
+  @override
+  String get stSelectionEmpty => 'Nothing selected';
+
+  @override
+  String get stSelectionEmptyHint =>
+      'Check categories or activities on the left to include them';
 
   @override
   String get stTotal => 'Total';
@@ -1526,23 +1478,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get stEmptyHint =>
       'After a few days of tracking, your time breakdown appears here';
-
-  @override
-  String get stBucketShort => '<30m';
-
-  @override
-  String get stBucketMedium => '30m–1h';
-
-  @override
-  String get stBucketLong => '1–3h';
-
-  @override
-  String get stBucketXl => '3h+';
-
-  @override
-  String stCountShort(Object n) {
-    return '$n entries';
-  }
 
   @override
   String get stPickStart => 'Pick start date';

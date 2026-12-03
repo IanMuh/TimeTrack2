@@ -48,32 +48,64 @@ void main() {
     );
   }
 
+  /// 二层分类树：生活(根) → 休息(子)；用于断言路径显示名字而不是 UUID。
+  final life = ActivityCategory(
+    id: 'root-life-uuid',
+    name: '生活',
+    color: 0xff059669,
+    updatedAt: now,
+  );
+  final rest = ActivityCategory(
+    id: 'child-rest-uuid',
+    name: '休息',
+    color: 0xff10b981,
+    updatedAt: now,
+    parentId: 'root-life-uuid',
+  );
+
   Widget section({
     String? runningId,
     String? pendingId,
     ValueChanged<String>? onSearch,
+    bool nested = false,
   }) {
+    final rootCategories = nested ? [life] : [study];
+    final categoryById = nested
+        ? {'root-life-uuid': life, 'child-rest-uuid': rest}
+        : {'c1': study};
+    final categoryPaths = nested
+        ? const {'root-life-uuid': '生活', 'child-rest-uuid': '生活 / 休息'}
+        : const {'c1': '学习'};
+    final categoryIdsByActivity = nested
+        ? {
+            for (final a in activities) a.id: {'child-rest-uuid'},
+          }
+        : {
+            'a1': {'c1'},
+            'a2': {'c1'},
+            'a3': {'c1'},
+          };
     return Builder(
       builder: (context) {
         return TimerQuickSection(
           l10n: AppLocalizations.of(context)!,
           categoryFilterId: null,
-          rootCategories: [study],
-          childrenByParent: {
-            null: [study],
-          },
-          // 生产环境根分类的 ancestorChains 为空；路径由 categoryById 补自身。
-          categoryById: {'c1': study},
-          ancestorChain: const {},
-          descendantsOf: {
-            'c1': {'c1'},
-          },
+          rootCategories: rootCategories,
+          childrenByParent: nested
+              ? {null: [life], 'root-life-uuid': [rest]}
+              : {null: [study]},
+          categoryById: categoryById,
+          categoryPaths: categoryPaths,
+          descendantsOf: nested
+              ? {
+                  'root-life-uuid': {'root-life-uuid', 'child-rest-uuid'},
+                  'child-rest-uuid': {'child-rest-uuid'},
+                }
+              : {
+                  'c1': {'c1'},
+                },
           activities: activities,
-          categoryIdsByActivity: {
-            'a1': {'c1'},
-            'a2': {'c1'},
-            'a3': {'c1'},
-          },
+          categoryIdsByActivity: categoryIdsByActivity,
           runningActivityId: runningId,
           pendingActivityId: pendingId,
           todayByActivity: {'a1': const Duration(hours: 1, minutes: 5)},
@@ -159,5 +191,21 @@ void main() {
 
     await pumpAt(tester, 800, section(pendingId: 'a2'));
     expect(find.text('再击确认切换'), findsOneWidget);
+  });
+
+  testWidgets('二层分类路径渲染名字链，绝不出现分类 UUID', (tester) async {
+    await pumpAt(tester, 480, section(nested: true));
+
+    // 回归：ancestorChains 是 id 链，曾经被直接 join 进副标题，
+    // 界面上出现 "9405416d-… / 休息" 这样的 UUID 串。
+    expect(find.textContaining('root-life-uuid'), findsNothing);
+    expect(find.textContaining('child-rest-uuid'), findsNothing);
+
+    final meta = find.byKey(const ValueKey('timer-activity-meta-a1'));
+    expect(
+      find.descendant(of: meta, matching: find.text('生活 / 休息')),
+      findsOneWidget,
+      reason: '副标题应是「生活 / 休息」的名字路径，不是 id 链',
+    );
   });
 }

@@ -211,7 +211,7 @@ class _TimerPageState extends ConsumerState<TimerPage> {
       rootCategories: _categories.childrenByParent[null] ?? const [],
       childrenByParent: _categories.childrenByParent,
       categoryById: _categories.categoryById,
-      ancestorChain: _categories.ancestorChains,
+      categoryPaths: _categories.categoryPaths,
       descendantsOf: _categories.descendantsOf,
       // 计数与筛选都在快捷区内部完成：这里必须传全量活动，
       // 否则切换分类后“全部/各分类”的角标会跟着筛选结果一起缩水。
@@ -259,10 +259,9 @@ class _TimerPageState extends ConsumerState<TimerPage> {
     if (activityId == null) return null;
     final primary = _primaryCategoryIdOf(activityId);
     if (primary == null) return null;
-    final category = _categories.categoryById[primary];
-    if (category == null) return null;
-    final chain = _categories.ancestorChains[primary] ?? const [];
-    return [...chain, category.name].join(' / ');
+    // 完整路径名（根 → 自身）由 store 统一提供：ancestorChains 是 id 链，
+    // 直接 join 会把 UUID 当名字显示。
+    return _categories.categoryPaths[primary];
   }
 
   String? _primaryCategoryIdOf(String activityId) {

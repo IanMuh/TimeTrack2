@@ -169,6 +169,20 @@ class CategoryStore {
   Map<String, List<String>> get ancestorChains => _ancestorChains;
   Map<String, List<String>> _ancestorChains = const {};
 
+  /// 分类 id → **完整路径名**（根 → 自身，含自身，` / ` 连接）。
+  ///
+  /// 与 [ancestorChains] 的区别：那个是 **id 链且不含自身**，供树遍历/根
+  /// 回溯用；这个是**直接可展示的文案**。UI 拼路径一律用它——拿
+  /// [ancestorChains] 直接 `join(' / ')` 会把 UUID 当名字渲染到界面上。
+  /// 路径里悬空的父（已删/不存在）跳过，不影响自身名。
+  Map<String, String> get categoryPaths => _categoryPaths;
+  Map<String, String> _categoryPaths = const {};
+
+  /// 分类 id → 完整路径名链（根 → 自身，含自身）；[categoryPaths] 的
+  /// 列表形态，供需要逐段处理的 UI（如选择器深链扁平展示）使用。
+  Map<String, List<String>> get categoryNameChains => _categoryNameChains;
+  Map<String, List<String>> _categoryNameChains = const {};
+
   /// 全量未删分类（缓存视图；赋值时不可变，getter 零拷贝）。
   List<ActivityCategory> get all => _all;
 
@@ -264,6 +278,20 @@ class CategoryStore {
       immutableAncestors[entry.key] = List<String>.unmodifiable(entry.value);
     }
     _ancestorChains = Map.unmodifiable(immutableAncestors);
+    // 展示用完整路径（根 → 自身，含自身）：由 id 链映射名字得到，悬空父跳过。
+    final paths = <String, String>{};
+    final nameChains = <String, List<String>>{};
+    for (final category in _all) {
+      final names = <String>[
+        for (final id in ancestors[category.id] ?? const <String>[])
+          if (_categoryById[id] != null) _categoryById[id]!.name,
+        category.name,
+      ];
+      paths[category.id] = names.join(' / ');
+      nameChains[category.id] = List<String>.unmodifiable(names);
+    }
+    _categoryPaths = Map.unmodifiable(paths);
+    _categoryNameChains = Map.unmodifiable(nameChains);
     _descendantsOf = _buildDescendants();
   }
 
