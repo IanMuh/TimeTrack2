@@ -453,26 +453,43 @@ class AppDatabase extends _$AppDatabase {
     // `(user_id, updated_at)`（由 @TableIndex 与下方 DDL 共同定义，已被
     // database_migration_test 的列序断言锁定为既有契约）。该索引同样无法完美
     // 服务 `rulesSince` 的 `updated_at >= ?` 查询，属已知的次优；改成
-    // `(updated_at, user_id)` 需同步改 @TableIndex、DDL 与迁移测试三处，留待
-    // 与"按表维护同步游标"的 schema 改造一并处理（见 docs/代码审查待办清单）。
+    // `(updated_at, user_id)` 需同步改 @TableIndex、DDL 与迁移测试三处，
+    // 留待后续 schema 改造时一并处理。
     //
     // **表存在性保护**：旧版库在升级途中可能尚未建表（如 v1 库还没
     // sync_peers），对不存在的表 CREATE INDEX 会抛错并使 beforeOpen 失败。
-    Future<void> createIndexIfTableExists(
+    //
+    // **只在列序不符时才重建（关键：本方法在 beforeOpen 中每次冷启动执行）**：
+    // `CREATE INDEX IF NOT EXISTS` 按索引名判重，已用旧列序建过的库不会重建；
+    // 但无条件 DROP+重建会让十万级的 time_entries/action_logs 每次启动都做
+    // 一次全表建索引 + 等量 WAL 写入，启动延迟随数据量线性劣化。用
+    // pragma_index_info 比对现有列序，仅不一致时重建。
+    Future<void> ensureIndex(
       String table,
       String indexName,
       String columns,
     ) async {
-      final exists = await customSelect(
+      final tableExists = await customSelect(
         'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?',
         variables: [const Variable('table'), Variable(table)],
       ).get();
-      if (exists.isEmpty) return;
-      // **先 DROP 再建（列序修正对存量库生效）**：`CREATE INDEX IF NOT EXISTS`
-      // 按索引名判重——已用旧列序 `(user_id, updated_at)` 建过的库会命中
-      // "已存在"而不重建。DROP 后重建保证列序修正真正落地（幂等、代价可忽略：
-      // 索引重建只在本机打开库时发生一次）。
-      await customStatement('DROP INDEX IF EXISTS $indexName');
+      if (tableExists.isEmpty) return;
+
+      final indexExists = await customSelect(
+        'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?',
+        variables: [const Variable('index'), Variable(indexName)],
+      ).get();
+      if (indexExists.isNotEmpty) {
+        // 比对现有列序（期望 'updated_at, user_id' 等）。
+        final existing = await customSelect(
+          'SELECT name FROM pragma_index_info(?) ORDER BY seqno',
+          variables: [Variable(indexName)],
+        ).get();
+        final existingColumns =
+            existing.map((r) => r.data['name'] as String).join(', ');
+        if (existingColumns == columns) return; // 已是最新形态：零成本跳过
+        await customStatement('DROP INDEX IF EXISTS $indexName');
+      }
       await customStatement(
         'CREATE INDEX IF NOT EXISTS $indexName ON $table ($columns)',
       );
@@ -485,14 +502,14 @@ class AppDatabase extends _$AppDatabase {
       'activity_category_links',
       'action_logs',
     ]) {
-      await createIndexIfTableExists(
+      await ensureIndex(
         table,
         'idx_${table}_sync',
         'updated_at, user_id',
       );
     }
     // sync_peers 按 kind 取最新（LAN 对端查询）。
-    await createIndexIfTableExists(
+    await ensureIndex(
       'sync_peers',
       'idx_sync_peers_kind_updated',
       'kind, updated_at',

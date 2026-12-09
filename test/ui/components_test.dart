@@ -176,15 +176,10 @@ void main() {
         return tester.getRect(thumb);
       }
 
-      await tester.pumpWidget(host(AppSlider(
-        value: 5,
-        min: 0,
-        max: 10,
-        onChanged: (_) {},
-      )));
-      await tester.pumpAndSettle();
-      final sliderBox = tester.getRect(find.byType(AppSlider));
       final mid = await thumbRect(5);
+      // 取圆钮后再读 sliderBox：thumbRect 内部已 pump 出当前帧，
+      // 避免跨帧取几何值（布局变动时会产生难解释的失败）。
+      final sliderBox = tester.getRect(find.byType(AppSlider));
       // 垂直：圆钮中心须与命中区中心一致（轨道由 alignment 居中于命中区）。
       expect(mid.center.dy, closeTo(sliderBox.center.dy, 0.5),
           reason: '圆钮须在命中区内垂直居中，不得被顶到轨道上方');

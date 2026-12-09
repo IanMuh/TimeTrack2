@@ -341,6 +341,66 @@ void main() {
     }
   });
 
+  test('存量库旧列序同步索引：重开后被修正为 (updated_at, user_id)', () async {
+    // 本次唯一新增的索引行为：已用旧列序 `(user_id, updated_at)` 建过的
+    // idx_<table>_sync，在重开时被比对发现列序不符并重建。若不测，未来把
+    // 列序比对删掉/改回 IF NOT EXISTS，测试不会失败。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxorder');
+    final file = File('${dir.path}/idxorder.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        // 改回旧列序（模拟上一轮构建/已发布版本建过的索引）。
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries (user_id, updated_at)',
+        );
+        final cols = raw
+            .select(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .map((r) => r['name'] as String)
+            .toList();
+        expect(cols, ['user_id', 'updated_at'], reason: '前置：旧列序已建立');
+      } finally {
+        raw.close();
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final cols = await reopened
+            .customSelect(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .get();
+        expect(
+          cols.map((r) => r.data['name']).toList(),
+          ['updated_at', 'user_id'],
+          reason: '重开后旧列序索引应被重建为 (updated_at, user_id)',
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
   test('v3 迁移幂等：user_version 回退到 2 但列已存在时重开不抛 duplicate column',
       () async {
     // 本次修复的场景：v3 分支的 6 条手工 ALTER 原先没有存在性检查——一旦

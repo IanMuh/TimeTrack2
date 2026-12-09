@@ -10,6 +10,7 @@ import 'package:timetrack2/stores/data_revision.dart';
 import 'package:timetrack2/stores/timer_store.dart';
 import 'package:timetrack2/stores/undo_store.dart';
 import 'package:timetrack2/utils/result.dart';
+import 'package:timetrack2/viewmodels/time_entry.dart';
 
 /// 内存库 + store 全链路测试环境。
 class TestHarness {
@@ -415,6 +416,44 @@ void main() {
       expect(h.timer.runningEntry?.id, isNot(switched.id),
           reason: '不得继续把已删除条目当作运行中');
     });
+
+    test('stopRunning 写库成功后快照读取抛错：保持态不得回滚', () async {
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      // 用覆写 entryByIdIncludingDeleted 抛错的仓储子类：stop 写库成功、
+      // 随后 after 快照读取抛错（writeCommitted == true 分支）。
+      final throwing = _SnapshotThrowingRepository(
+        database: h.db,
+        activityRepository: h.activities,
+        settingsRepository: h.settings,
+      );
+      final store = TimerStore(
+        entries: throwing,
+        undo: h.undo,
+        clock: h.clock,
+        dataRevision: h.revision,
+      );
+      try {
+        await store.switchToActivity(
+          a.id,
+          at: DateTime(2026, 8, 14, 10),
+          isAuto: true,
+        );
+        expect(store.manualSessionHold, isFalse, reason: '前置：自动切换');
+
+        await expectLater(
+          store.stopRunning(at: DateTime(2026, 8, 14, 11)),
+          throwsA(anything),
+          reason: '快照读取抛错',
+        );
+        // 写库已提交：保持态必须保留（否则自动记录会在用户明确停止后
+        // 立刻重新拉起，正是 5c 保持态要防的冲突）。
+        expect(store.manualSessionHold, isTrue,
+            reason: '写库已成功：不得回滚保持态');
+      } finally {
+        store.dispose();
+      }
+    });
   });
 
   group('TimerStore undo/redo 往返', () {
@@ -577,5 +616,20 @@ void main() {
       expect(h.undo.canRedo, isTrue);
     });
   });
+}
+
+/// 覆写 `entryByIdIncludingDeleted` 抛错的仓储：用于验证"写库已成功、仅快照
+/// 读取失败"时 TimerStore 不回滚保持态。
+class _SnapshotThrowingRepository extends TimeEntryRepository {
+  _SnapshotThrowingRepository({
+    required super.database,
+    required super.activityRepository,
+    required super.settingsRepository,
+  });
+
+  @override
+  Future<TimeEntry?> entryByIdIncludingDeleted(String entryId) async {
+    throw StateError('模拟快照读取失败');
+  }
 }
 
