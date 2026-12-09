@@ -349,20 +349,46 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('timetrack-migrate-v3idem');
     final file = File('${dir.path}/v3idem.sqlite');
     try {
-      // 建一个完整的 v5 库（含全部列），再把 user_version 回退为 2 —— 此时
-      // onUpgrade 会重跑 from<3 分支，但 6 列都已存在。
+      // 建一个完整的 v5 库（含全部列）。
       final seeded = AppDatabase(NativeDatabase(file));
       await seeded.customSelect('SELECT 1').get();
       await seeded.close();
 
       final raw = sqlite3.open(file.path);
       try {
+        // **补齐 v3 分支要加的 6 列（含历史列名 use_24_hour_format）**：
+        // v5 库里 v4 已把 use_24_hour_format 改名为 use24_hour_format，若只
+        // 回退版本号，from<3 分支会**新增** use_24_hour_format（不是"列已
+        // 存在"路径），测不到本次修复的场景。这里显式补回旧列名，使 6 列
+        // 全部存在。
+        raw.execute(
+          "ALTER TABLE profile_settings ADD COLUMN use_24_hour_format "
+          'BOOLEAN NOT NULL DEFAULT 1',
+        );
+        // 把版本回退到 2 —— 此时 onUpgrade 会重跑 from<3，而 6 列都已存在。
         raw.execute('PRAGMA user_version = 2');
+        // 前置断言：确认 6 列确实都在（否则本用例退化为"部分新增"路径）。
+        final before = raw
+            .select("SELECT name FROM pragma_table_info('profile_settings')")
+            .map((r) => r['name'] as String)
+            .toSet();
+        expect(
+          before,
+          containsAll([
+            'theme_mode',
+            'week_start_day',
+            'use_24_hour_format',
+            'default_record_minutes',
+            'quick_reminder_enabled',
+            'background_tracking_enabled',
+          ]),
+          reason: '前置条件：6 列必须都已存在（否则测不到幂等路径）',
+        );
       } finally {
         raw.close();
       }
 
-      // 重开：迁移必须幂等通过，且 user_version 推进到 5。
+      // 重开：迁移必须幂等通过，且 user_version 推进到最新版本。
       final reopened = AppDatabase(NativeDatabase(file));
       try {
         await reopened.customSelect('SELECT 1').get();
@@ -371,8 +397,8 @@ void main() {
                 .get())
             .first
             .data['user_version'];
-        expect(version, 5,
-            reason: '幂等重跑后版本必须推进到 5（不因 duplicate column 中断）');
+        expect(version, reopened.schemaVersion,
+            reason: '幂等重跑后版本必须推进到最新（不因 duplicate column 中断）');
         // 列仍在（未被破坏）。
         final cols = await reopened
             .customSelect("SELECT name FROM pragma_table_info('profile_settings')")

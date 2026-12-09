@@ -153,6 +153,51 @@ void main() {
       expect(got!, closeTo(2.5, 0.3)); // 0.25 * 10
     });
 
+    testWidgets('AppSlider 圆钮垂直居中于命中区、水平不越界', (tester) async {
+      // **几何回归守卫**：圆钮曾因按 6px 轨道（而非 28px 命中区）算 top 而
+      // 被顶到轨道上方 ~11px（并靠 Clip.none 画到组件外）。纯几何回归，
+      // 水平换算测试拦不住。
+      Future<Rect> thumbRect(double value) async {
+        await tester.pumpWidget(host(AppSlider(
+          value: value,
+          min: 0,
+          max: 10,
+          onChanged: (_) {},
+        )));
+        await tester.pumpAndSettle();
+        // 圆钮是带 BoxShadow 的圆形 Container（白色 + circle 边框）。
+        final thumb = find.descendant(
+          of: find.byType(AppSlider),
+          matching: find.byWidgetPredicate((w) =>
+              w is Container &&
+              w.decoration is BoxDecoration &&
+              (w.decoration! as BoxDecoration).shape == BoxShape.circle),
+        );
+        return tester.getRect(thumb);
+      }
+
+      await tester.pumpWidget(host(AppSlider(
+        value: 5,
+        min: 0,
+        max: 10,
+        onChanged: (_) {},
+      )));
+      await tester.pumpAndSettle();
+      final sliderBox = tester.getRect(find.byType(AppSlider));
+      final mid = await thumbRect(5);
+      // 垂直：圆钮中心须与命中区中心一致（轨道由 alignment 居中于命中区）。
+      expect(mid.center.dy, closeTo(sliderBox.center.dy, 0.5),
+          reason: '圆钮须在命中区内垂直居中，不得被顶到轨道上方');
+
+      // 水平：两端不得越出组件边界（left 已 clamp）。
+      final atZero = await thumbRect(0);
+      expect(atZero.left, greaterThanOrEqualTo(sliderBox.left - 0.5),
+          reason: 'fraction=0 时圆钮不得左越界');
+      final atMax = await thumbRect(10);
+      expect(atMax.right, lessThanOrEqualTo(sliderBox.right + 0.5),
+          reason: 'fraction=1 时圆钮不得右越界');
+    });
+
     testWidgets('AppChip 选中态回调与计数徽标', (tester) async {
       var tapped = false;
       await tester.pumpWidget(host(AppChip(

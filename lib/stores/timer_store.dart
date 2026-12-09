@@ -303,6 +303,9 @@ class TimerStore {
   Future<AppResult<TimeEntry>> stopRunning({DateTime? at}) async {
     if (!_tryBeginWrite()) return const AppFailure('操作进行中，请稍后再试');
     final previousHold = _manualHold;
+    // 写库是否已确认成功：仅在此前回滚保持态。写成功后的快照读取若抛错，
+    // 保持态必须保留（用户已明确停止，自动记录不得立刻重新拉起）。
+    var writeCommitted = false;
     try {
       // 手动/自动停止都进入保持态：停止是显式意图（"未在记录"同样受保护，
       // 防自动记录在用户刚停止后立即重新拉起——批次 5c 切换防冲突）。
@@ -316,6 +319,7 @@ class TimerStore {
         _manualHold = previousHold;
         return failure;
       }
+      writeCommitted = true;
       // 采集操作后旧运行实际状态（已结束 endAt）——undo after 快照需可校验。
       TimeEntry? oldRunningAfter;
       if (beforeRunning != null) {
@@ -329,10 +333,12 @@ class TimerStore {
       _afterWrite();
       return result;
     } on Object {
-      // **异常路径同样回滚保持态（r 修复）**：上面只覆盖了 AppFailure 分支，
-      // `entries.runningEntry()` / `stopRunning()` 抛异常时 `_manualHold` 会
-      // 停在 true——自动记录被永久阻断，与本修复目标正好相反。
-      _manualHold = previousHold;
+      // **异常路径回滚，但仅在写库未确认成功时（r 修复）**：
+      // - 写库前抛错（runningEntry/stopRunning 失败）→ 保持态须回滚，否则
+      //   自动记录被永久阻断；
+      // - 写库已成功、仅后续快照读取抛错 → **不得回滚**（用户已明确停止，
+      //   回滚会让自动记录立刻重新拉起，正是 5c 保持态要防的冲突）。
+      if (!writeCommitted) _manualHold = previousHold;
       rethrow;
     } finally {
       _endWrite();

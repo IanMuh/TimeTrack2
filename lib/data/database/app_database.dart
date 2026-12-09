@@ -444,9 +444,17 @@ class AppDatabase extends _$AppDatabase {
     // 谓词为 `deleted_at IS NULL`——既用不上首列、也滤掉了墓碑，云同步每次
     // 拉取都会全表扫描并随数据量线性劣化。
     //
-    // **列序必须是 `(updated_at, user_id)`**：查询只有 `updated_at >= ?` 范围
-    // 谓词（本地没有 `WHERE user_id = ? AND ...`），`user_id` 作前导列无法用于
-    // 范围定位、也无法满足 ORDER BY；`user_id` 放次列作为覆盖列即可。
+    // **列序用 `(updated_at, user_id)`**：这 5 张表的 `xxxSince` 只有
+    // `updated_at >= ?` 范围谓词（本地没有 `WHERE user_id = ? AND ...`），
+    // `user_id` 作前导列无法用于范围定位、也无法满足 ORDER BY；放次列作覆盖列
+    // 即可。
+    //
+    // **与 tracking_rules 的差异（如实说明）**：`idx_tracking_rules_sync` 仍是
+    // `(user_id, updated_at)`（由 @TableIndex 与下方 DDL 共同定义，已被
+    // database_migration_test 的列序断言锁定为既有契约）。该索引同样无法完美
+    // 服务 `rulesSince` 的 `updated_at >= ?` 查询，属已知的次优；改成
+    // `(updated_at, user_id)` 需同步改 @TableIndex、DDL 与迁移测试三处，留待
+    // 与"按表维护同步游标"的 schema 改造一并处理（见 docs/代码审查待办清单）。
     //
     // **表存在性保护**：旧版库在升级途中可能尚未建表（如 v1 库还没
     // sync_peers），对不存在的表 CREATE INDEX 会抛错并使 beforeOpen 失败。
@@ -460,6 +468,11 @@ class AppDatabase extends _$AppDatabase {
         variables: [const Variable('table'), Variable(table)],
       ).get();
       if (exists.isEmpty) return;
+      // **先 DROP 再建（列序修正对存量库生效）**：`CREATE INDEX IF NOT EXISTS`
+      // 按索引名判重——已用旧列序 `(user_id, updated_at)` 建过的库会命中
+      // "已存在"而不重建。DROP 后重建保证列序修正真正落地（幂等、代价可忽略：
+      // 索引重建只在本机打开库时发生一次）。
+      await customStatement('DROP INDEX IF EXISTS $indexName');
       await customStatement(
         'CREATE INDEX IF NOT EXISTS $indexName ON $table ($columns)',
       );

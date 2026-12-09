@@ -377,11 +377,17 @@ void main() {
     test('stopRunning 失败：manualSessionHold 不被污染（不永久阻断自动记录）', () async {
       final a = (await h.activities.createActivity(name: 'A', color: 0))
           .requireValue();
-      await h.timer.switchToActivity(a.id, at: DateTime(2026, 8, 14, 10));
-      final before = h.timer.manualSessionHold;
+      // **必须用 isAuto: true**：手动切换会把 _manualHold 置真，`before` 恒为
+      // true，异常路径即使完全不回滚断言也照样通过（空断言）。
+      await h.timer.switchToActivity(
+        a.id,
+        at: DateTime(2026, 8, 14, 10),
+        isAuto: true,
+      );
+      expect(h.timer.manualSessionHold, isFalse,
+          reason: '前置条件：自动切换不置保持态');
 
-      // 制造仓储层失败：把 entries 指向的库换成已关闭的库，使
-      // `entries.runningEntry()` 抛错（异常路径）。
+      // 制造仓储层失败：关闭库使 `entries.runningEntry()` 抛错（异常路径）。
       // 注：drift 关闭后查询抛 StateError（Error 子类），正好覆盖
       // "异常路径也要回滚"这条（原修复只覆盖 AppFailure 分支）。
       await h.db.close();
@@ -390,8 +396,8 @@ void main() {
         throwsA(anything),
         reason: '关闭库后应抛错',
       );
-      expect(h.timer.manualSessionHold, before,
-          reason: '异常路径同样不得让自动记录被永久阻断');
+      expect(h.timer.manualSessionHold, isFalse,
+          reason: '异常路径不得让保持态残留（否则自动记录被永久阻断）');
     });
 
     test('deleteEntry 删除运行中条目：runningEntry 缓存被同步清空', () async {
