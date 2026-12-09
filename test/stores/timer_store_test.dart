@@ -434,22 +434,30 @@ void main() {
         dataRevision: h.revision,
       );
       try {
-        await store.switchToActivity(
+        final switched = (await store.switchToActivity(
           a.id,
           at: DateTime(2026, 8, 14, 10),
           isAuto: true,
-        );
+        ))
+            .requireValue();
         expect(store.manualSessionHold, isFalse, reason: '前置：自动切换');
 
         await expectLater(
           store.stopRunning(at: DateTime(2026, 8, 14, 11)),
-          throwsA(anything),
+          // 精确匹配夹具抛出的 StateError（不用 anything：否则任何异常都
+          // 通过，无法区分"预期快照失败"与"其它层意外失败"）。
+          throwsA(isA<StateError>()),
           reason: '快照读取抛错',
         );
         // 写库已提交：保持态必须保留（否则自动记录会在用户明确停止后
         // 立刻重新拉起，正是 5c 保持态要防的冲突）。
         expect(store.manualSessionHold, isTrue,
             reason: '写库已成功：不得回滚保持态');
+        // 佐证写库确已提交：旧运行条目已落 endAt（防 writeCommitted 提前
+        // 置位导致假阳性）。
+        expect((await h.entries.entryById(switched.id))?.endAt,
+            DateTime(2026, 8, 14, 11),
+            reason: '停止已落库');
       } finally {
         store.dispose();
       }

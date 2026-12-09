@@ -401,6 +401,56 @@ void main() {
     }
   });
 
+  test('列序已一致的同步索引：重开时零成本跳过（不被重建）', () async {
+    // 本用例锁定"跳过路径"：把实现退回无条件 DROP+CREATE（上一轮那个 high）
+    // 时，索引会被重建 → sqlite_master.sql 的书写形态被改写 → 断言失败。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxskip');
+    final file = File('${dir.path}/idxskip.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      // 用"列序相同、书写无空格"的 DDL 手工建索引——ensureIndex 生成的是
+      // 带空格的 '... (updated_at, user_id)'，故文本差异可判定是否重建。
+      final raw = sqlite3.open(file.path);
+      try {
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries(updated_at,user_id)',
+        );
+      } finally {
+        raw.close();
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final sql = (await reopened
+                .customSelect(
+                  "SELECT sql FROM sqlite_master WHERE type='index' "
+                  "AND name='idx_time_entries_sync'",
+                )
+                .getSingle())
+            .data['sql'] as String;
+        expect(sql, contains('updated_at,user_id'),
+            reason: '列序一致时不得重建（重建会改写 DDL 文本，等于每次启动全表建索引）');
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
   test('v3 迁移幂等：user_version 回退到 2 但列已存在时重开不抛 duplicate column',
       () async {
     // 本次修复的场景：v3 分支的 6 条手工 ALTER 原先没有存在性检查——一旦

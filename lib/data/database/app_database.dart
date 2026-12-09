@@ -481,13 +481,23 @@ class AppDatabase extends _$AppDatabase {
       ).get();
       if (indexExists.isNotEmpty) {
         // 比对现有列序（期望 'updated_at, user_id' 等）。
+        // **两处健壮性（r 修复）**：
+        // 1) 表达式索引时 pragma_index_info.name 为 NULL——直接 `as String`
+        //    会抛 TypeError，而本方法在 beforeOpen 中，一旦抛错整个库打不开；
+        //    用 `as String? ?? ''` 让"名字不符"走重建分支而不是崩溃。
+        // 2) 比较前按逗号切分 + trim，消除对调用方空格格式的隐式耦合（若传
+        //    'updated_at,user_id' 与 join(', ') 永不相等 → 每次冷启动都重建，
+        //    正好把性能收益退回）。
         final existing = await customSelect(
           'SELECT name FROM pragma_index_info(?) ORDER BY seqno',
           variables: [Variable(indexName)],
         ).get();
-        final existingColumns =
-            existing.map((r) => r.data['name'] as String).join(', ');
-        if (existingColumns == columns) return; // 已是最新形态：零成本跳过
+        final existingColumns = existing
+            .map((r) => (r.data['name'] as String?)?.trim() ?? '')
+            .join(',');
+        final expectedColumns =
+            columns.split(',').map((c) => c.trim()).join(',');
+        if (existingColumns == expectedColumns) return; // 已是最新形态：零成本跳过
         await customStatement('DROP INDEX IF EXISTS $indexName');
       }
       await customStatement(
