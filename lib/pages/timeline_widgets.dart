@@ -1001,7 +1001,11 @@ class TlLogRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           TnumText(
-            DateFormat('MM-dd HH:mm', 'zh').format(occurredAt),
+            // 用当前 locale（硬编码 'zh' 会让英文环境仍是中文日期顺序）。
+            DateFormat(
+              'MM-dd HH:mm',
+              Localizations.localeOf(context).toLanguageTag(),
+            ).format(occurredAt),
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(width: 10),

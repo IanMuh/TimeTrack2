@@ -124,13 +124,19 @@ class CleanupService with RepositoryMappings {
   ];
 
   /// 读取保留期（天）：`app_metadata[deletedRetentionDays]` 优先（阶段 4 设置
-  /// UI 写入），无值/非法/DB 异常回退 [AppConstants.defaultDeletedRetentionDays]。
+  /// UI 写入），无值/非法回退 [AppConstants.defaultDeletedRetentionDays]。
   /// **读侧最终形态**——阶段 4 加可配置只改写侧。
   /// **上界钳制（r10）**：超大配置值使 `Duration(days: retention)` 在 int64
   /// 微秒下溢出回绕（约 1.07 亿天）——retentionCutoff 变为未来时刻、cutoff
   /// 退化为游标，软删未满保留期的墓碑被提前物理删除（数据丢失）。钳制到
   /// 10 年（3650 天）内。
-  Future<int> retentionDays() async {
+  ///
+  /// **DB 读取失败返回 null（与"无配置"区分）**：原实现在异常时直接回退
+  /// `defaultDeletedRetentionDays`(180)，随后照常以 180 天截止执行物理删除——
+  /// 用户若已配置 365 天，一次瞬时读库失败就会把 180~365 天区间的墓碑**提前
+  /// 物理删除**（不可恢复）。读取失败意味着"无法证明保留策略"，保守语义是
+  /// 跳过本轮清理。
+  Future<int?> retentionDaysOrNull() async {
     try {
       final row =
           await (database.select(database.appMetadata)..where(
@@ -142,9 +148,10 @@ class CleanupService with RepositoryMappings {
         return parsed > _maxRetentionDays ? _maxRetentionDays : parsed;
       }
       return AppConstants.defaultDeletedRetentionDays;
-    } catch (_) {
-      // DB 异常回退默认（清理不可因配置读取失败而崩溃）。
-      return AppConstants.defaultDeletedRetentionDays;
+    } catch (e) {
+      // 读取失败：调用方须跳过本轮（不得猜一个更短的保留期做物理删除）。
+      stderr.writeln('[cleanup] 读取保留期失败，本轮跳过：${e.runtimeType}');
+      return null;
     }
   }
 
@@ -201,7 +208,11 @@ class CleanupService with RepositoryMappings {
       }
     }
     try {
-      final retention = await retentionDays();
+      final retention = await retentionDaysOrNull();
+      if (retention == null) {
+        // 保留策略不可知：不得以默认值（更短）做物理删除。
+        return const AppFailure('读取保留期配置失败，本轮清理已跳过');
+      }
       final now = (_now?.call() ?? DateTime.now()).toUtc();
       // 保留期截止（先于游标/override 分支计算——override 下界校验依赖它）。
       final retentionCutoff = now.subtract(Duration(days: retention));

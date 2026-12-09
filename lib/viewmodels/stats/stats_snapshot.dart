@@ -11,11 +11,18 @@ class StatsBarSegment {
     required this.label,
     required this.color,
     required this.duration,
+    this.isOthers = false,
   });
 
   final String label;
   final int color;
   final Duration duration;
+
+  /// true = 超出 top N 后合成的「其他」段（不是真实事项）。
+  ///
+  /// UI 必须按此标记判断，不能比较 [label] 文案：文案随语言变化，且用户
+  /// 真的可能有一个叫「其他」的事项。
+  final bool isOthers;
 }
 
 /// 堆叠柱图单日数据：当天各事项时长（已按贡献降序、超出 top N 合并为「其他」）。

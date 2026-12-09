@@ -465,9 +465,14 @@ void main() {
         r'CREATE (?:OR REPLACE )?FUNCTION SOFT_DELETE_ACTIVITY_CATEGORY_CHILDREN\(\)'
         r'[\s\S]*?\$[A-Za-z0-9_]*\$' '(' '$withinTail'
         r'\bLOOP\b' '$withinLoop'
-        r'\bUPDATE\b ACTIVITY_CATEGORIES\b[^;]*\bSET\b DELETED_AT\s*=\s*PARENT_TS\b'
-            '$within'
-        r'\bWHERE\b ID = DESCENDANT\.ID\b[^;]*' '$withinTail'
+        // 删除时间用 COALESCE 保留自身较早墓碑（r 修复：不再过滤已软删
+        // 子孙，改为对全部子孙提升 updated_at —— 否则远端较新的存活版本
+        // 会在已删父分类下被 LWW 复活）。
+        r'\bUPDATE\b\s+ACTIVITY_CATEGORIES\b' '$withinTail'
+        r'\bSET\b\s+DELETED_AT\s*=\s*COALESCE\s*\(\s*DELETED_AT\s*,\s*PARENT_TS\s*\)'
+        // SET → WHERE 用 `within`（禁分号）：锁住二者属同一条 UPDATE 语句。
+        '$within'
+        r'\bWHERE\b\s+ID\s*=\s*DESCENDANT\.ID\b' '$withinTail'
         r'\bEND\b LOOP\b' '$withinTail'
         r')' r'\$[A-Za-z0-9_]*\$',
         caseSensitive: false,
@@ -500,13 +505,13 @@ void main() {
       // CTE"断言约束（字面量文本不含这些结构）。
       expect(
         RegExp(
-          r'\bUPDATE\b ACTIVITY_CATEGORIES\b[^;]*\bSET\b DELETED_AT\s*=\s*PARENT_TS\b',
+          r'\bUPDATE\b ACTIVITY_CATEGORIES\b[^;]*\bSET\b DELETED_AT\s*=\s*'
+          r'COALESCE\s*\(\s*DELETED_AT\s*,\s*PARENT_TS\s*\)',
           caseSensitive: false,
         ).allMatches(writeBackMatch!.group(1)!),
         hasLength(1),
-        reason: '函数体内 SET deleted_at = parent_ts 写回必须恰好出现 1 次'
-            '（防字符串字面量/死代码假匹配；= 两侧空白容错——空白归一化'
-            '不补空格，deleted_at=parent_ts 等价写法不得误失败）',
+        reason: '函数体内删除时间写回必须恰好出现 1 次'
+            '（防字符串字面量/死代码假匹配；= 两侧空白容错）',
       );
     });
 

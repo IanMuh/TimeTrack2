@@ -127,8 +127,18 @@ bool FlutterWindow::OnCreate() {
           // ask 模式对话框选择"退出"：直接走正常销毁路径（OnDestroy 清理
           // 托盘/通道）。不回发 WM_CLOSE——close_mode_ 仍为 ask 时会再触发
           // 一次关闭对话框。
-          DestroyWindow(GetHandle());
+          //
+          // **不可在此同步 DestroyWindow**：DestroyWindow → WM_DESTROY →
+          // OnDestroy 会置空 tray_channel_/flutter_controller_，即正在执行
+          // 本 lambda 的 MethodChannel 对象及其宿主引擎，随后 result->Success()
+          // 还要通过已销毁引擎的 messenger 回包 —— use-after-free。
+          // 先回执，再把销毁推迟到消息循环之后。
           result->Success();
+          // 先置 exit 再投递 WM_CLOSE：ask 模式下 WM_CLOSE 会再次
+          // InvokeMethod("onCloseToTray")，把用户已做出的退出选择变成再次弹框。
+          close_mode_ = L"exit";
+          ::PostMessage(GetHandle(), WM_CLOSE, 0, 0);
+          return;
         } else {
           result->NotImplemented();
         }
@@ -172,7 +182,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      // OnDestroy 已把 flutter_controller_ 置空；WM_FONTCHANGE 是广播消息
+      // （其它进程 SendMessageTimeout(HWND_BROADCAST) 即可触发），销毁后仍可能
+      // 到达 —— 必须判空，否则空指针崩溃。
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
 
     // ---- 托盘（批次 6）----

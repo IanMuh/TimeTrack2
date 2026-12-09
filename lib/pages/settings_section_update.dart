@@ -9,6 +9,7 @@ import '../providers/bootstrap.dart';
 import '../providers/engines.dart';
 import '../providers/services.dart';
 import '../stores/update_store.dart';
+import '../utils/result.dart';
 import '../viewmodels/commands/command_invocation.dart';
 import 'settings_widgets.dart';
 
@@ -213,15 +214,29 @@ class _UpdateStateCard extends ConsumerWidget {
             ),
             UpdateState.downloading => _ProgressBlock(status: status),
             UpdateState.paused => _ProgressBlock(status: status),
-            UpdateState.verifying => Row(
+            UpdateState.verifying => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                Row(
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(l10n.settingsUpdateVerifying),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Text(l10n.settingsUpdateVerifying),
+                const SizedBox(height: 8),
+                // 状态机要求 verifying → installing 只能经 install() 迁移；
+                // 缺此入口会让流程永久停在 verifying（用户无法完成安装）。
+                FilledButton.icon(
+                  key: const ValueKey('update-install'),
+                  onPressed: () => _install(context, ref),
+                  icon: const Icon(Icons.system_update_alt, size: 16),
+                  label: Text(l10n.settingsUpdateInstall),
+                ),
               ],
             ),
             UpdateState.installing => Row(
@@ -287,13 +302,38 @@ class _UpdateStateCard extends ConsumerWidget {
   Future<void> _download(WidgetRef ref) async =>
       ref.read(updateStoreProvider).download();
 
+  /// 经指令通道安装（铁律 7）：`update_install` 已注册，与深链/AI/壳层同入口。
+  Future<void> _install(BuildContext context, WidgetRef ref) async {
+    final result = await ref
+        .read(commandDispatcherProvider)
+        .dispatch(CommandInvocation(name: 'update_install'));
+    if (!context.mounted) return;
+    if (result case CommandFailure failure) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.settingsOpFailed(failure.reason),
+            ),
+          ),
+        );
+    }
+  }
+
   Future<void> _ignoreVersion(BuildContext context, WidgetRef ref) async {
     final l10n = AppLocalizations.of(context)!;
-    await ref.read(updateStoreProvider).ignoreCurrentVersion();
+    final result = await ref.read(updateStoreProvider).ignoreCurrentVersion();
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(l10n.settingsUpdateIgnoredDone)));
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    // **必须处置结果**：此前无条件提示"已忽略"，失败时误导用户。
+    if (result case AppFailure<void> failure) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.settingsOpFailed(failure.message))),
+      );
+      return;
+    }
+    messenger.showSnackBar(SnackBar(content: Text(l10n.settingsUpdateIgnoredDone)));
   }
 }
 

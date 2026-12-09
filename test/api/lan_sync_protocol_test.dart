@@ -1,3 +1,5 @@
+import 'dart:io' show HttpStatus;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/api/lan/lan_sync_protocol.dart';
 
@@ -337,11 +339,20 @@ void main() {
       );
     });
 
-    test('顶层非对象 → invalidRequest；未知错误码回退 serverError', () {
+    test('顶层非对象 → serverError（服务端/代理异常，非客户端请求非法）', () {
+      // 非 JSON 对象通常是网关错误页/截断响应——归 invalidRequest/400 会把
+      // 服务端故障误报为调用方错误。改为 serverError + badGateway。
       expect(
         () => parseEnvelope([1, 2]),
         throwsA(isA<LanSyncException>()
-            .having((e) => e.code, 'code', LanSyncErrorCode.invalidRequest)),
+            .having((e) => e.code, 'code', LanSyncErrorCode.serverError)
+            .having((e) => e.statusCode, 'statusCode', HttpStatus.badGateway)),
+      );
+      // 显式传入的真实状态码须保留（401/429 语义不丢失）。
+      expect(
+        () => parseEnvelope([1, 2], httpStatusCode: HttpStatus.unauthorized),
+        throwsA(isA<LanSyncException>()
+            .having((e) => e.statusCode, 'statusCode', HttpStatus.unauthorized)),
       );
       expect(
         () => parseEnvelope(const {

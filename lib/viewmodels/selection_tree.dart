@@ -11,11 +11,31 @@ library;
 /// 未分配根节点的键（无主分类的条目归入此节点）。
 const String selectionUnassignedKey = 'unassigned';
 
+/// 分类根节点键前缀。
+const String selectionCategoryPrefix = 'cat:';
+
+/// 事项叶节点键前缀。
+const String selectionActivityPrefix = 'act:';
+
 /// 分类根节点键。
-String selectionCategoryKey(String categoryId) => 'cat:$categoryId';
+String selectionCategoryKey(String categoryId) => '$selectionCategoryPrefix$categoryId';
 
 /// 事项叶节点键。
-String selectionActivityKey(String activityId) => 'act:$activityId';
+String selectionActivityKey(String activityId) =>
+    '$selectionActivityPrefix$activityId';
+
+/// 键 → 分类 id（`cat:<id>`）；不是分类键时返回 null。
+///
+/// 与 [selectionCategoryKey] 成对使用：调用方不要自己按前缀长度 `substring`
+/// 反解，否则键格式一变就会静默截出错 id。
+String? selectionCategoryIdOf(String key) => key.startsWith(selectionCategoryPrefix)
+    ? key.substring(selectionCategoryPrefix.length)
+    : null;
+
+/// 键 → 事项 id（`act:<id>`）；不是事项键时返回 null。
+String? selectionActivityIdOf(String key) => key.startsWith(selectionActivityPrefix)
+    ? key.substring(selectionActivityPrefix.length)
+    : null;
 
 class SelectionNode {
   const SelectionNode({
@@ -38,6 +58,9 @@ class SelectionNode {
   final List<SelectionNode> children;
 
   /// 累加同一节点的时长（建树时按记录逐条合并）。
+  ///
+  /// 仅用于叶节点（事项行）累加：`children` 原样复用、不递归合并，因此对
+  /// 已挂子节点的根节点调用会出现「根时长增长、子行不变」的口径不一致。
   SelectionNode plus(Duration d) => SelectionNode(
         key: key,
         label: label,

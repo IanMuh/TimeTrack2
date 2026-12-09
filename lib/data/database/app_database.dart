@@ -198,6 +198,13 @@ class AppMetadata extends Table {
 }
 
 /// 数据类：同步对端（LAN/云）。
+///
+/// **已知风险（挂起，见待办）**：`token` 以明文 TEXT 落库。SQLite 文件可被
+/// 备份导出（文件互通/调试工具）——LAN 配对 token 属短生命周期、仅同网段
+/// 可用的凭证，风险等级低于云 JWT；但导出 `.timetrack.json` 时应确保不含
+/// 此表（当前导出用 SyncBundle，只含 6 张业务表，已隔离）。
+/// 彻底修复需 `flutter_secure_storage`（二期依赖，阶段 0 已锁定不含它），
+/// 故本阶段不改表结构，改由导出路径隔离 + 此文档声明风险。
 @DataClassName('SyncPeerRow')
 class SyncPeers extends Table {
   TextColumn get id => text()();

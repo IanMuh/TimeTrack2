@@ -24,7 +24,11 @@ void main() {
             child: SizedBox(
               width: 400,
               height: 300,
-              child: SharePieChart(slices: slices),
+              child: SharePieChart(
+                slices: slices,
+                hourUnit: '小时',
+                minuteUnit: '分钟',
+              ),
             ),
           ),
         ),

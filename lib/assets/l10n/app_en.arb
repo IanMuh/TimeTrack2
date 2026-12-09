@@ -386,7 +386,13 @@
   "createFailed": "Create failed",
   "currentActivity": "Current",
   "active": "Selected",
-  "categoryDeleteHint": "This deletes N sub-categories and N activity links (single undo)",
+  "categoryDeleteHint": "This deletes this category, {categories} sub-categories and {activities} activity links (single undo)",
+  "@categoryDeleteHint": {
+    "placeholders": {
+      "categories": { "type": "int" },
+      "activities": { "type": "int" }
+    }
+  },
   "categoryUpdated": "Category updated",
   "timerStartRecording": "Start recording",
   "timerCurrentSession": "Current session",
@@ -470,7 +476,7 @@
   "stRangeThisWeek": "This week",
   "stRangeLastWeek": "Last week",
   "stRangeCustom": "Custom",
-  "stFilterAll": "All",
+  "stFilterAll": "Select all",
   "stFilterNone": "Clear",
   "stFilterSelected": "{n} selected",
   "@stFilterSelected": {
@@ -485,7 +491,10 @@
   "unitHour": "h",
   "unitMinute": "m",
   "stSelectionEmpty": "Nothing selected",
-  "stSelectionEmptyHint": "Check categories or activities on the left to include them",
+  "stSelectionEmptyHint": "Check categories or activities to include them",
+  "stSelectionNoData": "Nothing recorded for the selected items in this range",
+  "stSelectionNoDataHint": "Try another range, or check other categories and activities",
+  "stUnknownActivity": "Unknown activity",
   "stTotal": "Total",
   "stDailyChart": "Daily distribution",
   "stShareChart": "Share",
@@ -576,7 +585,7 @@
   "settingsDangerMessage": "Permanently deletes all local entries, activities and settings. Export a backup first — this cannot be undone.",
   "settingsDangerBtn": "Erase all data",
   "settingsWipeDialogTitle": "Erase all data",
-  "settingsWipeDialogBody": "This permanently deletes all entries, activities and settings and cannot be undone. Export a backup first to avoid data loss.",
+  "settingsWipeDialogBody": "This permanently deletes all entries, activities and settings on this device and cannot be undone. Cloud data is not deleted (already-synced content stays in the cloud). Export a backup first to avoid data loss.",
   "settingsWipeCancel": "Cancel",
   "settingsWipeExportFirst": "Export first",
   "settingsWipeConfirm": "Erase anyway",
@@ -759,6 +768,7 @@
   "settingsUpdateDownloading": "Downloading…",
   "settingsUpdateVerifying": "Verifying SHA-256…",
   "settingsUpdateInstalling": "Installing…",
+  "settingsUpdateInstall": "Install now",
   "settingsUpdateRestartRequired": "Restart required",
   "settingsUpdateRestartBody": "Installed. It takes effect on next launch",
   "settingsUpdateRestartNow": "Restart now",

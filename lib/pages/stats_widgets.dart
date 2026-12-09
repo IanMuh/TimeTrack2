@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
-import '../components/tnum_text.dart' show formatDurationCn;
+import '../components/tnum_text.dart' show formatDuration;
 import '../l10n/app_localizations.dart';
 import '../viewmodels/stats/stats_snapshot.dart';
 
@@ -96,6 +96,25 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
   int get _legendLimit => widget.legendLimit;
 
   @override
+  void didUpdateWidget(StDailyBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 换范围/改选中集后天数与分段数都会变，旧 (日, 段) 可能越界：
+    // 直接复位，等下一次指针事件重新命中。
+    final hovered = _hovered;
+    if (hovered == null) return;
+    final dayIndex = hovered.$1;
+    final segmentIndex = hovered.$2;
+    final valid = dayIndex >= 0 &&
+        dayIndex < widget.days.length &&
+        segmentIndex >= 0 &&
+        segmentIndex < widget.days[dayIndex].segments.length;
+    if (!valid) {
+      _hovered = null;
+      _hoverPos = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final grid = dark ? const Color(0x33ffffff) : const Color(0x22000000);
@@ -120,7 +139,7 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
     final seen = <String>{};
     for (final day in days) {
       for (final seg in day.segments) {
-        if (seg.label == l10n.stLegendOther) continue;
+        if (seg.isOthers) continue;
         if (seen.add(seg.label)) legend.add((seg.label, seg.color));
         if (legend.length >= _legendLimit) break;
       }
@@ -214,9 +233,11 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
                           return SideTitleWidget(
                             meta: meta,
                             child: Text(
+                              // 用**当前 locale**（硬编码 'zh' 会让英文环境下
+                              // 日期格式仍是中文习惯）。
                               DateFormat(
                                 'M/d',
-                                'zh',
+                                Localizations.localeOf(context).toLanguageTag(),
                               ).format(days[index].day),
                               style: TextStyle(fontSize: 10, color: label),
                             ),
@@ -254,8 +275,7 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
                   chart,
                   if (_hovered != null) _hoverLabel(context, constraints, dark),
                 ],
-              );
-            },
+              );            },
           ),
         ),
         if (legend.isNotEmpty) ...[
@@ -327,7 +347,14 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
     bool dark,
   ) {
     final hovered = _hovered!;
+    if (hovered.$1 < 0 || hovered.$1 >= _days.length) {
+      return const SizedBox.shrink();
+    }
     final day = _days[hovered.$1];
+    if (hovered.$2 < 0 || hovered.$2 >= day.segments.length) {
+      return const SizedBox.shrink();
+    }
+    final l10n = AppLocalizations.of(context)!;
     final pos = _hoverPos;
     const labelWidth = 150.0;
     const labelHeight = 46.0;
@@ -362,7 +389,12 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
             ),
           ),
           child: Text(
-            statsBarSegmentTooltip(day, hovered.$2),
+            statsBarSegmentTooltip(
+              day,
+              hovered.$2,
+              hourUnit: l10n.unitHour,
+              minuteUnit: l10n.unitMinute,
+            ),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -465,7 +497,14 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
 /// 悬浮某段时读者只关心"这一段是什么、多久"，弹全量清单反而挡住图。
 /// 做成顶层纯函数便于单测——fl_chart 的 tooltip 是 canvas 绘制，
 /// widget 测试读不到文字。
-String statsBarSegmentTooltip(StatsBarDay day, int segmentIndex) {
+String statsBarSegmentTooltip(
+  StatsBarDay day,
+  int segmentIndex, {
+  String hourUnit = '小时',
+  String minuteUnit = '分钟',
+}) {
+  if (segmentIndex < 0 || segmentIndex >= day.segments.length) return '';
   final seg = day.segments[segmentIndex];
-  return '${seg.label}\n${formatDurationCn(seg.duration)}';
+  return '${seg.label}\n'
+      '${formatDuration(seg.duration, hourUnit: hourUnit, minuteUnit: minuteUnit)}';
 }

@@ -148,7 +148,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('清除全部数据').last);
     await tester.pumpAndSettle();
-    expect(find.text('此操作将永久删除全部时间条目、活动与设置，无法撤销。清除前请先导出备份，以免数据丢失。'),
+    expect(
+        find.textContaining('此操作将永久删除本设备上的全部时间条目'),
         findsOneWidget);
 
     // "先导出备份" 路径：不立即清除。
@@ -166,7 +167,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已清除全部数据'), findsOneWidget);
 
-    // 今日空（seed 活动重建——无时间条目）。
+    // 不只是锁住 SnackBar 文案：核对真实数据。
+    // 条目为 0（原 09:00-10:00 条目已物理删除）。
+    final today = await store.database.select(store.database.timeEntries).get();
+    expect(today, isEmpty, reason: '时间条目已物理清除');
+
+    // 活动回到 seed 状态：seed 四默认活动重建（wipe 清空 → 空表触发重建）。
+    final allActivities =
+        await store.activities.activities(includeDeleted: true);
+    final names = allActivities.requireValue().map((a) => a.name).toList();
+    expect(
+      names,
+      containsAll(<String>['工作', '学习', '通勤', '休息']),
+      reason: 'wipe 后 seed 默认活动已重建',
+    );
+
+    // 撤销栈已清空（历史指向已物理删除的数据）。
+    expect(store.undo.canUndo, isFalse, reason: '清除后撤销历史作废');
     store.dispose();
   });
 

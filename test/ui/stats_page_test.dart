@@ -278,7 +278,7 @@ void main() {
       store.dispose();
     });
 
-    testWidgets('展开分类 → 出现事项子行，键为 act:', (tester) async {
+    testWidgets('树节点里带事项子行，键为 act:（默认全展开即可见）', (tester) async {
       final store = await _createStore();
       final seeded = await _seed(store);
       await _pump(tester, store);
@@ -289,6 +289,14 @@ void main() {
       expect(work.children, isNotEmpty);
       expect(work.children.first.key, selectionActivityKey(seeded.codeId));
       expect(work.children.first.label, '学习');
+      // collapsed 为空 = 全展开：子行必须真的渲染出来，而不只是存在于模型里。
+      expect(
+        find.descendant(
+          of: find.byType(SelectionTree),
+          matching: find.text('学习'),
+        ),
+        findsAtLeastNWidgets(1),
+      );
       store.dispose();
     });
   });
@@ -326,7 +334,7 @@ void main() {
       store.dispose();
     });
 
-    testWidgets('悬浮某一段只显示该段（不弹全量清单）', (tester) async {
+    testWidgets('默认不显示 tooltip（悬浮行为见 stats_bar_hover_test）', (tester) async {
       final store = await _createStore();
       await _seed(store);
       await _pump(tester, store);

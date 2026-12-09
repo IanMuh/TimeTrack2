@@ -845,24 +845,29 @@ void main() {
         h.remote.seed(RemoteTables.activities, newRow.toMap());
 
         await h.engine.syncNow(userId: CloudHarness.userId);
-        // since 透传：第二次拉取携带上次成功游标（非 null）
+        // since 透传 + **增量回看余量**：第二次拉取起点为 `游标 - lookback`，
+        // 而非裸游标——用于覆盖"全局游标越过某表在拉取途中新增行"的窗口
+        //（审查 high：跨表共享单一游标会静默漏行）。
         final pulls =
             h.remote.pullLog.where((c) => c.table == 'activities').toList();
         expect(pulls, isNotEmpty);
+        final expectedSince =
+            cursor.subtract(CloudSyncEngine.incrementalLookback);
         for (final pull in pulls) {
           expect(pull.since, isNotNull, reason: '增量拉取必须携带 since 游标');
           expect(
-            pull.since!.isAtSameMomentAs(cursor),
+            pull.since!.isAtSameMomentAs(expectedSince),
             isTrue,
-            reason: 'since = 上次成功游标',
+            reason: 'since = 上次成功游标 - 回看余量（覆盖越过窗口，防漏行）',
           );
         }
-        // 增量语义：只拉回新行（updated_at >= since）
+        // 增量语义：新行拉回；落在回看窗口内的旧行会被重拉但 LWW 幂等
+        //（updatedAt 不新于本地，值不变），不产生重复行。
         final local = (await h.activities.activities()).requireValue();
-        expect(local.map((a) => a.id), isNot(contains('old-row')),
-            reason: '早于游标的行不重拉');
         expect(local.map((a) => a.id), contains('new-row'),
             reason: '晚于游标的行被拉回');
+        expect(local.where((a) => a.id == 'incr-base'), hasLength(1),
+            reason: '重扫窗口不产生重复行（按 id 主键 upsert + LWW）');
       } finally {
         await h.close();
       }

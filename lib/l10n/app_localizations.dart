@@ -2273,8 +2273,8 @@ abstract class AppLocalizations {
   /// No description provided for @categoryDeleteHint.
   ///
   /// In zh, this message translates to:
-  /// **'将删除此分类、N 个子分类与 N 个活动的关联（可撤销）'**
-  String get categoryDeleteHint;
+  /// **'将删除此分类、{categories} 个子分类与 {activities} 个活动的关联（可撤销）'**
+  String categoryDeleteHint(int categories, int activities);
 
   /// No description provided for @categoryUpdated.
   ///
@@ -2783,8 +2783,26 @@ abstract class AppLocalizations {
   /// No description provided for @stSelectionEmptyHint.
   ///
   /// In zh, this message translates to:
-  /// **'在左侧勾选要纳入统计的分类或事项'**
+  /// **'勾选要纳入统计的分类或事项'**
   String get stSelectionEmptyHint;
+
+  /// No description provided for @stSelectionNoData.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选分类或事项在此范围内没有记录'**
+  String get stSelectionNoData;
+
+  /// No description provided for @stSelectionNoDataHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'换个范围，或勾选其它分类与事项'**
+  String get stSelectionNoDataHint;
+
+  /// No description provided for @stUnknownActivity.
+  ///
+  /// In zh, this message translates to:
+  /// **'未知事项'**
+  String get stUnknownActivity;
 
   /// No description provided for @stTotal.
   ///
@@ -3287,7 +3305,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsWipeDialogBody.
   ///
   /// In zh, this message translates to:
-  /// **'此操作将永久删除全部时间条目、活动与设置，无法撤销。清除前请先导出备份，以免数据丢失。'**
+  /// **'此操作将永久删除本设备上的全部时间条目、活动与设置，无法撤销。云端数据不会被删除（已同步的内容仍保留在云上）。清除前请先导出备份，以免数据丢失。'**
   String get settingsWipeDialogBody;
 
   /// No description provided for @settingsWipeCancel.
@@ -3877,6 +3895,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'正在安装更新…'**
   String get settingsUpdateInstalling;
+
+  /// No description provided for @settingsUpdateInstall.
+  ///
+  /// In zh, this message translates to:
+  /// **'立即安装'**
+  String get settingsUpdateInstall;
 
   /// No description provided for @settingsUpdateRestartRequired.
   ///

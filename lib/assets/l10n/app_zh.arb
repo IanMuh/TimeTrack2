@@ -386,7 +386,13 @@
   "createFailed": "创建失败",
   "currentActivity": "当前",
   "active": "已选中",
-  "categoryDeleteHint": "将删除此分类、N 个子分类与 N 个活动的关联（可撤销）",
+  "categoryDeleteHint": "将删除此分类、{categories} 个子分类与 {activities} 个活动的关联（可撤销）",
+  "@categoryDeleteHint": {
+    "placeholders": {
+      "categories": { "type": "int" },
+      "activities": { "type": "int" }
+    }
+  },
   "categoryUpdated": "分类已更新",
   "timerStartRecording": "开始记录",
   "timerCurrentSession": "当前会话",
@@ -485,7 +491,10 @@
   "unitHour": "小时",
   "unitMinute": "分钟",
   "stSelectionEmpty": "未选择任何分类或事项",
-  "stSelectionEmptyHint": "在左侧勾选要纳入统计的分类或事项",
+  "stSelectionEmptyHint": "勾选要纳入统计的分类或事项",
+  "stSelectionNoData": "所选分类或事项在此范围内没有记录",
+  "stSelectionNoDataHint": "换个范围，或勾选其它分类与事项",
+  "stUnknownActivity": "未知事项",
   "stTotal": "总计",
   "stDailyChart": "每日分布",
   "stShareChart": "占比分布",
@@ -576,7 +585,7 @@
   "settingsDangerMessage": "永久删除本机全部时间条目、活动与设置，且不可撤销。执行前必须先导出备份。",
   "settingsDangerBtn": "清除全部数据",
   "settingsWipeDialogTitle": "清除全部数据",
-  "settingsWipeDialogBody": "此操作将永久删除全部时间条目、活动与设置，无法撤销。清除前请先导出备份，以免数据丢失。",
+  "settingsWipeDialogBody": "此操作将永久删除本设备上的全部时间条目、活动与设置，无法撤销。云端数据不会被删除（已同步的内容仍保留在云上）。清除前请先导出备份，以免数据丢失。",
   "settingsWipeCancel": "取消",
   "settingsWipeExportFirst": "先导出备份",
   "settingsWipeConfirm": "仍然清除",
@@ -759,6 +768,7 @@
   "settingsUpdateDownloading": "下载中…",
   "settingsUpdateVerifying": "正在校验 SHA-256…",
   "settingsUpdateInstalling": "正在安装更新…",
+  "settingsUpdateInstall": "立即安装",
   "settingsUpdateRestartRequired": "重启后生效",
   "settingsUpdateRestartBody": "安装完成，下次启动应用时生效",
   "settingsUpdateRestartNow": "立即重启",

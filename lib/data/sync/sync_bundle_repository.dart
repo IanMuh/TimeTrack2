@@ -113,9 +113,47 @@ class SyncBundleRepository with RepositoryMappings {
     }
   }
 
+  /// LWW 判定：远端是否胜出。**平局（updatedAt 相等）时的确定性规则**：
+  /// 1. 远端是墓碑、本地不是 → 远端胜（删除永远赢）；
+  /// 2. 两者删除态相同 → 按内容指纹字典序比较大的一方胜。
+  ///
+  /// 规则 2 是收敛的必要条件：若平局一律"本地胜"，A 合并 B、B 合并 A 会各留
+  /// 自己的值，双端永不收敛（粗粒度时钟下同一秒内的并发编辑很常见）。
+  /// 内容指纹取确定性序列化，保证同一行在两端得出相同结论。
+  bool _remoteWins(
+    DateTime localUpdatedAt,
+    DateTime remoteUpdatedAt,
+    bool localDeleted,
+    bool remoteDeleted,
+    String localFingerprint,
+    String remoteFingerprint,
+  ) {
+    if (localUpdatedAt.isBefore(remoteUpdatedAt)) return true;
+    if (remoteUpdatedAt.isBefore(localUpdatedAt)) return false;
+    // ---- 平局 ----
+    if (remoteDeleted && !localDeleted) return true; // 删除永远赢
+    if (localDeleted && !remoteDeleted) return false;
+    return remoteFingerprint.compareTo(localFingerprint) > 0;
+  }
+
+  /// 内容指纹：对 `toMap` 按键名排序后拼接，用于平局裁决。
+  /// 排除 `updated_at`（平局时本就相等，保留无害但无意义）。
+  static String _fingerprint(Map<String, Object?> map) {
+    final keys = map.keys.where((k) => k != 'updated_at').toList()..sort();
+    return keys.map((k) => '$k=${map[k]}').join('|');
+  }
+
   Future<void> _mergeActivity(Activity remote) async {
     final local = await _activityById(remote.id);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          local.isDeleted,
+          remote.isDeleted,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       await database.into(database.activities).insertOnConflictUpdate(
             activityToCompanion(remote),
           );
@@ -124,7 +162,15 @@ class SyncBundleRepository with RepositoryMappings {
 
   Future<void> _mergeCategory(ActivityCategory remote) async {
     final local = await _categoryById(remote.id);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          local.isDeleted,
+          remote.isDeleted,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       await database.into(database.activityCategories).insertOnConflictUpdate(
             categoryToCompanion(remote),
           );
@@ -143,7 +189,15 @@ class SyncBundleRepository with RepositoryMappings {
       ..where((t) => t.id.equals(remote.id));
     final row = await query.getSingleOrNull();
     final local = row == null ? null : linkFromRow(row);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          local.isDeleted,
+          remote.isDeleted,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       await database.into(database.activityCategoryLinks).insertOnConflictUpdate(
             linkToCompanion(remote),
           );
@@ -155,7 +209,15 @@ class SyncBundleRepository with RepositoryMappings {
       ..where((t) => t.id.equals(remote.id));
     final row = await query.getSingleOrNull();
     final local = row == null ? null : timeEntryFromRow(row);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          local.isDeleted,
+          remote.isDeleted,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       // 复用仓储保存路径：跨日拆分 + 确定性段 id（LWW 覆盖不残留旧段）。
       await timeEntries.saveMergedEntry(remote);
     }
@@ -166,7 +228,15 @@ class SyncBundleRepository with RepositoryMappings {
       ..where((t) => t.id.equals(remote.id));
     final row = await query.getSingleOrNull();
     final local = row == null ? null : actionLogFromRow(row);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          local.isDeleted,
+          remote.isDeleted,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       await database.into(database.actionLogs).insertOnConflictUpdate(
             actionLogToCompanion(remote),
           );
@@ -178,7 +248,15 @@ class SyncBundleRepository with RepositoryMappings {
       ..where((t) => t.id.equals(1));
     final row = await query.getSingleOrNull();
     final local = row == null ? null : settingsFromRow(row);
-    if (local == null || local.updatedAt.isBefore(remote.updatedAt)) {
+    if (local == null ||
+        _remoteWins(
+          local.updatedAt,
+          remote.updatedAt,
+          false, // 配置单例无软删语义
+          false,
+          _fingerprint(local.toMap()),
+          _fingerprint(remote.toMap()),
+        )) {
       await database.into(database.profileSettings).insertOnConflictUpdate(
             settingsToCompanion(remote),
           );

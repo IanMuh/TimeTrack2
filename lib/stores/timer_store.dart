@@ -60,6 +60,16 @@ class TimerChangeApplier implements UndoApplier {
   /// 注入（构造器初始化列表无法引用实例方法）。
   void Function()? onApplied;
 
+  /// 写互斥透传（store 注入）：undo/redo 的恢复写库必须与业务写路径
+  /// （switch/add/split/...）共用同一把锁。
+  ///
+  /// 根因（审查 high）：恢复路径直接调 `restoreEntriesForUndo`，绕过了
+  /// `TimerStore._tryBeginWrite/_writing`。并发场景（用户点撤销同时触发手动
+  /// 切换/后台 tracking 自动 switch）会出现恢复写库与业务写交错、
+  /// `_runningEntry` 缓存与库不一致、单运行不变式被破坏。
+  bool Function()? tryBeginWrite;
+  void Function()? endWrite;
+
   /// 冲突预检（不写库）：按 [expected]（恢复前预期状态）校验当前库状态——
   /// undo 时 expected=after、redo 时 expected=before：
   /// - op.softDelete=false（预期当前为未删态）：行必须存在且未软删；
@@ -94,11 +104,21 @@ class TimerChangeApplier implements UndoApplier {
   @override
   Future<AppResult<void>> apply(Object? target) async {
     if (target case TimerEntryChange change) {
-      final result = await _entries.restoreEntriesForUndo(change.ops);
-      if (result.isSuccess) {
-        onApplied?.call(); // 恢复写库成功：bump dataRevision + 刷新缓存
+      // 与业务写路径共用写锁：恢复期间拒绝并发的 switch/add/split（返回
+      // "操作进行中"而非交错写入），恢复本身也不与在途业务写并行。
+      final begin = tryBeginWrite;
+      if (begin != null && !begin()) {
+        return const AppFailure('操作进行中，请稍后再试（恢复与计时写入冲突）');
       }
-      return result;
+      try {
+        final result = await _entries.restoreEntriesForUndo(change.ops);
+        if (result.isSuccess) {
+          onApplied?.call(); // 恢复写库成功：bump dataRevision + 刷新缓存
+        }
+        return result;
+      } finally {
+        endWrite?.call();
+      }
     }
     return const AppFailure('未知恢复目标类型');
   }
@@ -125,6 +145,15 @@ class TimerStore {
       _afterWrite();
       refresh();
     };
+    // 恢复写库与业务写路径共用同一把写锁（防 undo 期间并发 switch/add/split
+    // 交错写入、破坏单运行不变式）。
+    //
+    // **只用 `_writing` 做互斥，不检查 `_disposed`**：undo 可能在 dispose 前
+    // 已发起（恢复链随后完成是合法语义——onApplied 的 _disposed 分支专门
+    // 支持"仅 bump、不 notify"），若复用 `_tryBeginWrite` 会把这种恢复
+    // 误判为"操作进行中"而拒绝。
+    _applier.tryBeginWrite = _tryBeginRestoreWrite;
+    _applier.endWrite = _endWrite;
     // 时钟 tick：仅运行中才需刷新时长展示（无运行条目时每怠秒通知会让
     // 壳层计时条/计时页空转重建——B3 性能收敛）。
     clock.addChangeListener(_onClockTick);
@@ -597,6 +626,13 @@ class TimerStore {
   /// 冲突 undo 快照、破坏单运行不变式）。失败 = 已有写在进行中。
   bool _tryBeginWrite() {
     if (_writing || _disposed) return false;
+    _writing = true;
+    return true;
+  }
+
+  /// 恢复路径的写锁：只判互斥，不判 disposed（见构造中的说明）。
+  bool _tryBeginRestoreWrite() {
+    if (_writing) return false;
     _writing = true;
     return true;
   }

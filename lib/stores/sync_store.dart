@@ -178,9 +178,11 @@ class SyncStore implements SyncNowProvider {
             .catchError((Object e) => const AppFailure('清理编排异常')),
       );
       return result;
-    } on Exception catch (e) {
+    } on Object catch (e) {
       // 契约外异常（AppResult 未覆盖路径）：会话未变才记录，防旧会话报错
       // 写回——与成功分支的会话校验口径一致。
+      // **用 Object 而非 Exception**：数据库关闭等 Error 也会穿透，破坏
+      // "恒返回 AppResult"契约并可能成为未处理异步异常。
       if (user != _userId) {
         return const AppFailure('会话已切换，本次同步结果已丢弃');
       }

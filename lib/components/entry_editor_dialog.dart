@@ -167,7 +167,10 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
     if (!_keepRunning && _end != null && !_end!.isAfter(_start)) {
       return l10n.entryErrEndBeforeStart;
     }
-    if (_keepRunning && _start.isAfter(DateTime.now())) {
+    // 运行中 OR 未选结束时刻（endIsNow）都会把结束视为"现在"——开始时间落在
+    // 将来时同样是非法区间（原实现只拦 _keepRunning，endIsNow 场景会生成
+    // "结束早于开始"的无效条目）。
+    if ((_keepRunning || _end == null) && _start.isAfter(DateTime.now())) {
       return l10n.entryErrRunningInFuture;
     }
     return null;
@@ -185,10 +188,15 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
     return false;
   }
 
-  bool get _crossesMidnight =>
-      !_keepRunning &&
-      _end != null &&
-      _start.day != _end!.day;
+  /// 是否跨 0 点。**比较完整日期**：只比 `.day` 会漏判跨月/跨年但日号相同的
+  /// 区间（如 2026-01-31 23:00 → 2026-02-01 01:00 日号不同尚可，但
+  /// 2026-01-31 23:00 → 2026-03-31 02:00 日号相同会被误判为未跨天）。
+  bool get _crossesMidnight {
+    if (_keepRunning || _end == null) return false;
+    final s = _start;
+    final e = _end!;
+    return s.year != e.year || s.month != e.month || s.day != e.day;
+  }
 
   // ---------------------------------------------------------------------------
   // 提交
@@ -196,23 +204,32 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
 
   Future<void> _submit() async {
     final l10n = AppLocalizations.of(context)!;
+    if (_submitting) return; // 同帧重复点击防重入
     if (_blockError != null) return;
     if (_hasOverlap && !_overlapConfirmed) return;
     setState(() => _submitting = true);
-    final ok = await widget.onSubmit(EntryEditDraft(
-      entryId: widget.entry?.id,
-      activityId: widget.currentActivityId ?? '',
-      activityName: widget.currentActivityName,
-      start: _start,
-      // keepRunning=true → end 保持 null（运行中）；关闭「保持运行中」但
-      // 未选结束时刻 → endIsNow（宿主传 `now` 特值），不在此截断成 HH:MM。
-      end: _keepRunning ? null : _end,
-      endIsNow: !_keepRunning && _end == null,
-      keepRunning: _keepRunning,
-      note: _note.text,
-    ));
+    bool ok;
+    try {
+      ok = await widget.onSubmit(EntryEditDraft(
+        entryId: widget.entry?.id,
+        activityId: widget.currentActivityId ?? '',
+        activityName: widget.currentActivityName,
+        start: _start,
+        // keepRunning=true → end 保持 null（运行中）；关闭「保持运行中」但
+        // 未选结束时刻 → endIsNow（宿主传 `now` 特值），不在此截断成 HH:MM。
+        end: _keepRunning ? null : _end,
+        endIsNow: !_keepRunning && _end == null,
+        keepRunning: _keepRunning,
+        note: _note.text,
+      ));
+    } catch (_) {
+      // onSubmit 抛异常时 `_submitting` 原先会永久停在 true——保存按钮一直
+      // 禁用、弹窗卡死且无任何反馈。
+      ok = false;
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
     if (!mounted) return;
-    setState(() => _submitting = false);
     if (ok) {
       Navigator.of(context).pop();
     } else {
@@ -300,7 +317,13 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
                       label: l10n.entryStartAt,
                       value: _start,
                       use24: widget.use24,
-                      onChanged: (v) => setState(() => _start = v),
+                      // 时间变动即复位重叠确认：用户确认的是**某个区间**的
+                      // 重叠，改成另一区间后必须重新确认（否则未经确认就写入
+                      // 新的重叠数据）。
+                      onChanged: (v) => setState(() {
+                        _start = v;
+                        _overlapConfirmed = false;
+                      }),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -309,7 +332,10 @@ class _EntryEditorDialogState extends State<_EntryEditorDialog> {
                       label: l10n.entryEndAt,
                       value: _end ?? DateTime.now(),
                       enabled: !_keepRunning,
-                      onChanged: (v) => setState(() => _end = v),
+                      onChanged: (v) => setState(() {
+                        _end = v;
+                        _overlapConfirmed = false;
+                      }),
                     ),
                   ),
                 ],

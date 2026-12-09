@@ -3,6 +3,7 @@ package com.github.ianmuh.timetrack2
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -37,12 +38,21 @@ class MainActivity : FlutterActivity() {
                     }
                     "requestNotificationPermission" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            requestPermissions(
-                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                                REQUEST_POST_NOTIFICATIONS,
-                            )
+                            if (hasNotificationPermission()) {
+                                result.success(true)
+                            } else {
+                                // 结果在 onRequestPermissionsResult 中回传真实值。
+                                // 原实现在 requestPermissions 后立即 success(true)，
+                                // 用户拒绝时 Dart 侧仍误判已授权。
+                                pendingNotificationResult = result
+                                requestPermissions(
+                                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                                    REQUEST_POST_NOTIFICATIONS,
+                                )
+                            }
+                        } else {
+                            result.success(true)
                         }
-                        result.success(true)
                     }
                     "startTrackingService" -> {
                         val paused = call.argument<Boolean>("paused") ?: false
@@ -51,19 +61,30 @@ class MainActivity : FlutterActivity() {
                         val title = call.argument<String>("title").orEmpty()
                         val content = call.argument<String>("content").orEmpty()
                         val actionLabel = call.argument<String>("actionLabel").orEmpty()
-                        val channelName = call.argument<String>("channelName").orEmpty()
+                        val notificationChannelName =
+                            call.argument<String>("channelName").orEmpty()
                         val intent = Intent(this, TrackingForegroundService::class.java)
                             .putExtra(TrackingForegroundService.EXTRA_PAUSED, paused)
                             .putExtra(TrackingForegroundService.EXTRA_TITLE, title)
                             .putExtra(TrackingForegroundService.EXTRA_CONTENT, content)
                             .putExtra(TrackingForegroundService.EXTRA_ACTION_LABEL, actionLabel)
-                            .putExtra(TrackingForegroundService.EXTRA_CHANNEL_NAME, channelName)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(intent)
-                        } else {
-                            startService(intent)
+                            .putExtra(
+                                TrackingForegroundService.EXTRA_CHANNEL_NAME,
+                                notificationChannelName,
+                            )
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            // API 31+ 后台启动前台服务会抛
+                            // ForegroundServiceStartNotAllowedException；
+                            // 未捕获会让 Activity 崩溃且 Dart 侧永远拿不到 result。
+                            result.error("startServiceFailed", e.message, null)
                         }
-                        result.success(true)
                     }
                     "stopTrackingService" -> {
                         stopService(
@@ -83,6 +104,29 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         onPauseToggleRequested = null
         super.onDestroy()
+    }
+
+    /// 通知权限结果回传（API 33+ 运行时请求是异步的，必须等系统回调）。
+    private var pendingNotificationResult: MethodChannel.Result? = null
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNotificationResult?.success(granted)
+            pendingNotificationResult = null
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     /// 「使用情况访问」是否已授予（AppOps 判定，与系统设置页口径一致）。

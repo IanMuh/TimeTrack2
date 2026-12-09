@@ -159,19 +159,15 @@ class SettingsStore {
 
   /// 业务字段相等判定（排除 updatedAt/userId——恢复写库推进时间戳不代表
   /// 配置内容变化）。
+  ///
+  /// **归一后值相等**：把两边 updatedAt/userId 抹平后直接比 `==`，由
+  /// ProfileSettings 的相等实现（含 listEquals 的 pinnedMetrics）裁决。
+  /// 原先手写字段清单漏了 pinnedMetrics——仅改今日页常驻指标时判定为"无变化"
+  /// 而不入 undo 栈，用户无法撤销（且与 `ProfileSettings.==` 不一致）。
+  /// 手写清单还有个结构性缺陷：新增字段忘记同步进来会让 undo 静默失效。
   static bool _sameBusinessFields(ProfileSettings a, ProfileSettings b) {
-    return a.reminderMinutes == b.reminderMinutes &&
-        a.reminderIntervalMinutes == b.reminderIntervalMinutes &&
-        a.reminderMethod == b.reminderMethod &&
-        a.reminderTimeOfDayMinutes == b.reminderTimeOfDayMinutes &&
-        a.mergeNeighborThresholdMinutes == b.mergeNeighborThresholdMinutes &&
-        a.themeMode == b.themeMode &&
-        a.weekStartDay == b.weekStartDay &&
-        a.use24HourFormat == b.use24HourFormat &&
-        a.defaultRecordMinutes == b.defaultRecordMinutes &&
-        a.quickReminderEnabled == b.quickReminderEnabled &&
-        a.backgroundTrackingEnabled == b.backgroundTrackingEnabled &&
-        a.timezone == b.timezone;
+    final normalizedA = a.copyWith(updatedAt: b.updatedAt);
+    return normalizedA == b;
   }
 
   /// 容器释放时标记（dispose 只置位，无 ChangeNotifier 生命周期）。

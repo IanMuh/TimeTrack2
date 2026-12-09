@@ -287,7 +287,10 @@ mixin RepositoryMappings {
   /// 为 Z；非 Z 文本仅来自第三方手工写库，测试锁定接受偏移输入为既有契约
   ///（见 time_mappings_test "readUtc 接受非零时区偏移"），此处保持不收紧。
   DateTime readUtc(String value) {
-    final parsed = DateTime.tryParse(value);
+    // **trim（r 修复）**：与 [readNullableUtc] 口径对齐——同一份脏数据（带
+    // 首尾空白的 ISO8601）在可空列能读、在非空列却抛 FormatException，
+    // 会让"一颗脏行阻塞整轮同步"。
+    final parsed = DateTime.tryParse(value.trim());
     if (parsed == null || !parsed.isUtc) {
       throw FormatException('库内时间字段非法（应为带偏移的 UTC ISO8601）：$value');
     }

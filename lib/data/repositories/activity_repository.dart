@@ -210,9 +210,14 @@ class ActivityRepository with RepositoryMappings {
             if (op.softDelete) continue; // 行已物理删除：终态，无需软删
             throw StateError('活动已被物理删除，无法恢复');
           }
+          // **基于事务内当前行构建目标，而非 change 里的陈旧快照（r 修复）**：
+          // op.entry 是操作发生时的快照。`activity_create → 改名为「新名」→
+          // 撤销` 的时序里，本方法会把整行回滚成创建时的 name/color 并推进
+          // updatedAt（陈旧快照随后在 LWW 中胜出，用户感知为改名丢失）。
+          // 恢复语义只应改写**删除态**与 updatedAt——内容以库内当前行为准。
           final target = op.softDelete
-              ? op.entry.copyWith(deletedAt: now, updatedAt: now)
-              : op.entry.copyWith(
+              ? current.copyWith(deletedAt: now, updatedAt: now)
+              : current.copyWith(
                   deletedAt: null,
                   clearDeletedAt: true,
                   updatedAt: now,
@@ -284,12 +289,12 @@ class ActivityRepository with RepositoryMappings {
           }
           return keep;
         }
-        // 全部已删：清理陈旧已删副本后走创建路径。
-        for (final row in rows) {
-          await (database.delete(database.activities)
-                ..where((t) => t.id.equals(row.id)))
-              .go();
-        }
+        // 全部已删：**不物理删除**。time_entries / tracking_rules /
+        // activity_category_links 均以 FK 引用 activities 且 foreign_keys=ON，
+        // 历史条目引用该墓碑时 DELETE 会抛 FK 异常并回滚整个 ensure 事务；
+        // 物理删掉墓碑后，增量拉取还会因 local==null 把远端旧活跃行重新插入，
+        // 产生多个未分配单例（删除/复活抖动）。
+        // 保留墓碑、直接创建新未分配行：删除永远赢，远端也无法复活旧副本。
       }
       // 老数据迁移兜底：名为"未安排"的未删活动升级为未分配单例。
       final legacy = database.select(database.activities)

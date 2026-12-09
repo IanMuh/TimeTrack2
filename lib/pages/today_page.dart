@@ -10,6 +10,7 @@ import '../components/share_pie_chart.dart';
 import '../components/state_views.dart';
 import '../components/tnum_text.dart';
 import '../constants/layout.dart';
+import '../constants/theme_tokens.dart' show ActivityPalette;
 import '../l10n/app_localizations.dart';
 import '../providers/data.dart';
 import '../providers/engines.dart';
@@ -160,7 +161,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     for (final entry in roots.entries) {
       final children = entry.value.values.toList()
         ..sort((a, b) => b.duration.compareTo(a.duration));
-      final id = entry.key.substring(selectionCategoryKey('').length);
+      final id = selectionCategoryIdOf(entry.key) ?? entry.key;
       out.add(
         SelectionNode(
           key: entry.key,
@@ -231,18 +232,12 @@ class _TodayPageState extends ConsumerState<TodayPage> {
             ? e.activityNameSnapshot
             : key == selectionUnassignedKey
             ? l10n.unassignedActivity
-            : _categories
-                      .categoryById[
-                          key.substring(selectionCategoryKey('').length)]
-                      ?.name ??
-                  '';
+            : _categories.categoryById[selectionCategoryIdOf(key)]?.name ?? '';
         colors[key] = key == actKey
             ? e.activityColorSnapshot
             : key == selectionUnassignedKey
-            ? 0xffa1a1aa
-            : _categories
-                .categoryById[key.substring(selectionCategoryKey('').length)]
-                ?.color;
+            ? ActivityPalette.unassigned
+            : _categories.categoryById[selectionCategoryIdOf(key)]?.color;
       }
     }
     final sorted = sums.entries.toList()
@@ -1078,6 +1073,8 @@ class _SliceArea extends StatelessWidget {
               onNone: onNone,
               allLabel: l10n.stFilterAll,
               noneLabel: l10n.stFilterNone,
+              hourUnit: l10n.unitHour,
+              minuteUnit: l10n.unitMinute,
               fillHeight: fill,
             );
         final treeCard = SizedBox(
@@ -1099,7 +1096,13 @@ class _SliceArea extends StatelessWidget {
                       ),
                     ),
                   )
-                : Center(child: SharePieChart(slices: slices)),
+                : Center(
+                    child: SharePieChart(
+                      slices: slices,
+                      hourUnit: l10n.unitHour,
+                      minuteUnit: l10n.unitMinute,
+                    ),
+                  ),
           ),
         );
         if (!side) {
@@ -1124,7 +1127,11 @@ class _SliceArea extends StatelessWidget {
                           ),
                         ),
                       )
-                    : SharePieChart(slices: slices),
+                    : SharePieChart(
+                        slices: slices,
+                        hourUnit: l10n.unitHour,
+                        minuteUnit: l10n.unitMinute,
+                      ),
               ),
             ],
           );

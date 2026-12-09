@@ -158,8 +158,13 @@ DateTime dayStartOf(DateTime anyMoment) => anyMoment.startOfDay;
 /// 统计查询键：范围 × 选择树选中集 × 过滤参数 × 有效时刻。
 ///
 /// [selectedNodes] 是「分类与事项」树的选中节点键集合
-/// （`cat:<分类id>` / `act:<活动id>` / `unassigned`），空集 = 全选语义
-/// （按根分类成组）。选中粒度即分组粒度——这是混合粒度聚合的唯一输入。
+/// （`cat:<分类id>` / `act:<活动id>` / `unassigned`）。空集 = 全未选中
+/// → 聚合结果为空（页面首帧传树的全选集合；点「清空」后传空集）。
+/// 选中粒度即分组粒度——这是混合粒度聚合的唯一输入。
+///
+/// [othersLabel] / [unassignedLabel] / [unknownActivityLabel] 由页面从 ARB
+/// 注入（纯类型不读本地化）；缺省为中文兜底。三者参与 [==]/[hashCode]：
+/// 切换语言后标签变化必须换键重算，否则图表里会留着上一语言的文案。
 ///
 /// [effectiveNow] 仅用于测试注入确定性时刻（键稳定可断言）；页面调用方
 /// **不传**——运行中条目的裁剪终点由仓储在执行时取当前时刻（缺省 = now），
@@ -170,6 +175,9 @@ class StatsQuery {
     required this.end,
     required this.includeAuto,
     Set<String>? selectedNodes,
+    this.othersLabel = '其他',
+    this.unassignedLabel = '未分类',
+    this.unknownActivityLabel = '未知事项',
     this.effectiveNow,
   }) : selectedNodes = (selectedNodes == null || selectedNodes.isEmpty)
             ? const <String>{}
@@ -179,6 +187,9 @@ class StatsQuery {
   final DateTime end;
   final bool includeAuto;
   final Set<String> selectedNodes;
+  final String othersLabel;
+  final String unassignedLabel;
+  final String unknownActivityLabel;
   final DateTime? effectiveNow;
 
   @override
@@ -188,6 +199,9 @@ class StatsQuery {
       other.end == end &&
       other.includeAuto == includeAuto &&
       other.effectiveNow == effectiveNow &&
+      other.othersLabel == othersLabel &&
+      other.unassignedLabel == unassignedLabel &&
+      other.unknownActivityLabel == unknownActivityLabel &&
       setEquals(other.selectedNodes, selectedNodes);
 
   @override
@@ -196,6 +210,9 @@ class StatsQuery {
         end,
         includeAuto,
         effectiveNow,
+        othersLabel,
+        unassignedLabel,
+        unknownActivityLabel,
         Object.hashAllUnordered(selectedNodes),
       );
 }
@@ -209,12 +226,16 @@ class StatsTreeQuery {
     required this.start,
     required this.end,
     required this.includeAuto,
+    this.unassignedLabel = '未分类',
+    this.unknownActivityLabel = '未知事项',
     this.effectiveNow,
   });
 
   final DateTime start;
   final DateTime end;
   final bool includeAuto;
+  final String unassignedLabel;
+  final String unknownActivityLabel;
   final DateTime? effectiveNow;
 
   @override
@@ -223,10 +244,19 @@ class StatsTreeQuery {
       other.start == start &&
       other.end == end &&
       other.includeAuto == includeAuto &&
+      other.unassignedLabel == unassignedLabel &&
+      other.unknownActivityLabel == unknownActivityLabel &&
       other.effectiveNow == effectiveNow;
 
   @override
-  int get hashCode => Object.hash(start, end, includeAuto, effectiveNow);
+  int get hashCode => Object.hash(
+        start,
+        end,
+        includeAuto,
+        unassignedLabel,
+        unknownActivityLabel,
+        effectiveNow,
+      );
 }
 
 /// 「分类与事项」选择树：范围切片 → 根分类 → 直属事项（带时长）。
@@ -245,7 +275,12 @@ final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
   );
   final range = requireValue(sliceResult);
   final categoryById = requireValue(await repo.categoryMap());
-  return repo.buildSelectionTree(range.slices, categoryById: categoryById);
+  return repo.buildSelectionTree(
+    range.slices,
+    categoryById: categoryById,
+    unassignedLabel: query.unassignedLabel,
+    unknownActivityLabel: query.unknownActivityLabel,
+  );
 }, isAutoDispose: true);
 
 /// 统计聚合：范围/选中集/过滤参数变化即新 family 键；写路径 bump 修订号失效。
@@ -273,12 +308,16 @@ final statsProvider = FutureProvider.family<StatsSnapshot, StatsQuery>(
       selected,
       selectedNodes: query.selectedNodes,
       categoryById: categoryById,
+      unassignedLabel: query.unassignedLabel,
+      unknownActivityLabel: query.unknownActivityLabel,
     );
     // 传入范围边界：范围内每一天都产出（含空日），柱间距均匀、不丢天。
     final barDays = repo.buildBarDays(
       selected,
       rangeStart: query.start,
       rangeEnd: query.end,
+      othersLabel: query.othersLabel,
+      unknownActivityLabel: query.unknownActivityLabel,
     );
     var total = Duration.zero;
     for (final slice in selected) {

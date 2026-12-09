@@ -107,6 +107,15 @@ class UndoStore {
   /// 栈变更通知（由 `undoStateProvider` 挂载，PR4-b）。
   void Function()? onChanged;
 
+  /// 安全通知：监听者异常被隔离（降级为日志），不影响状态机与返回结果。
+  void _notify() {
+    try {
+      onChanged?.call();
+    } catch (e, st) {
+      debugPrint('UndoStore: onChanged 回调异常（已忽略）：$e\n$st');
+    }
+  }
+
   final int _maxDepth;
   final List<UndoRecord> _undoStack = [];
   final List<UndoRecord> _redoStack = [];
@@ -121,10 +130,18 @@ class UndoStore {
 
   /// 清空全部撤销/重做历史（清空数据后调用——历史记录指向已物理删除的
   /// 数据，恢复校验会拒绝但 UI 仍展示"可撤销"，语义失真）。
+  ///
+  /// **恢复执行期拒绝清空**：[_restore] 在 apply 成功后会对 `source.removeLast()`
+  /// ——若 clear() 在 await 期间把栈清空，恢复会抛 StateError（库已被改写、
+  /// 栈已空，二者不一致）。恢复结束后调用方重试即可。
   void clear() {
+    if (_executing) {
+      debugPrint('UndoStore: 忽略恢复执行期的 clear()——请在恢复结束后重试');
+      return;
+    }
     _undoStack.clear();
     _redoStack.clear();
-    onChanged?.call();
+    _notify();
   }
 
   /// 栈深度（供 UI/测试观察）。
@@ -172,7 +189,7 @@ class UndoStore {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
-    onChanged?.call();
+    _notify();
   }
 
   /// 撤销最近一条记录；失败时栈不动并返回明确原因。
@@ -208,7 +225,9 @@ class UndoStore {
       if (target.length > _maxDepth) {
         target.removeAt(0);
       }
-      onChanged?.call();
+      // 通知隔离：监听者抛错不得破坏"栈已迁移、操作已成功"的语义
+      // （否则 undo() 会以异常结束，调用方误判为未生效而重试）。
+      _notify();
       return result;
     } finally {
       _executing = false;

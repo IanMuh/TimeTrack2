@@ -45,6 +45,18 @@ void main() {
           '99:05:03');
       expect(formatHms(Duration.zero), '00:00:00');
     });
+
+    test('负时长钳到 0（不产生畸形文案）', () {
+      // Duration.inHours/remainder 对负数向零截断会得到 -1:-5:00 之类结果；
+      // 上游 now.difference(startAt) 在 startAt 为未来时刻时即为负值。
+      expect(formatHms(const Duration(minutes: -30)), '00:00:00');
+      expect(formatHms(const Duration(minutes: -90, seconds: -5)), '00:00:00');
+      expect(
+        formatDuration(const Duration(minutes: -5),
+            hourUnit: 'h', minuteUnit: 'm'),
+        '0m',
+      );
+    });
   });
 
   group('ActivityColorDot / Bar', () {

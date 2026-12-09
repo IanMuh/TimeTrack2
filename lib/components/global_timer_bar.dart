@@ -306,8 +306,13 @@ class GlobalTimerBar extends StatelessWidget {
 
   /// HH:MM:SS（100+ 小时自然溢出为 3 位小时数）；等宽由调用处 fontFeatures 保证。
   static String _formatElapsed(Duration d) {
+    // 负值钳到 0：宿主 `now.difference(startAt)` 在 startAt 为未来时刻（导入
+    // 数据/系统时钟回拨）会是负值，而 Dart 的 `%` 是欧几里得取模——
+    // -30 分钟会被渲染成看似正常的 00:30:00（-90 分钟则是畸形的 -1:30:00）。
+    final safe = d.isNegative ? Duration.zero : d;
     String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(d.inHours)}:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
+    return '${two(safe.inHours)}:${two(safe.inMinutes % 60)}:'
+        '${two(safe.inSeconds % 60)}';
   }
 }
 

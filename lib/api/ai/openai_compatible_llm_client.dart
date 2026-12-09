@@ -7,7 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
+import 'dart:io' show HandshakeException, SocketException;
 
 import 'package:http/http.dart' as http;
 
@@ -79,6 +79,11 @@ class OpenAiCompatibleLlmClient implements LlmClient {
         messages.any((m) => m.role == LlmRole.system)) {
       return const AppFailure('当前 provider 不支持 system 消息');
     }
+    // **空 messages 早失败**：OpenAI 兼容端点必返 400，最终只得到通用
+    // "稍后重试"，调用方无法区分参数错误与服务故障。
+    if (messages.isEmpty) {
+      return const AppFailure('消息列表不能为空');
+    }
 
     final uri = Uri.parse('${config.baseUrl}/chat/completions');
     final body = buildChatRequestBody(
@@ -125,6 +130,13 @@ class OpenAiCompatibleLlmClient implements LlmClient {
     } on http.ClientException {
       if (_closed) return const AppFailure(closedError);
       return const AppFailure('网络不可用，请稍后重试');
+    } on HandshakeException {
+      // TLS 握手失败（证书过期/自签/中间人拦截）：dart:io 抛
+      // HandshakeException，package:http 不保证把它包装成 ClientException——
+      // 不捕获会逃逸出 chat()，破坏"一律返回 AppResult"的契约。
+      // （HandshakeException 是 TlsException 子类，故只列前者。）
+      if (_closed) return const AppFailure(closedError);
+      return const AppFailure('安全连接失败，请检查网络或证书');
     } on FormatException catch (e) {
       // 响应体非法（非 JSON / choices 结构损坏）。
       return AppFailure('模型响应无法解析：${e.message}');
@@ -211,6 +223,16 @@ class OpenAiCompatibleLlmClient implements LlmClient {
     final content = message['content'];
     if (content is! String) {
       return const AppFailure('模型响应缺少文本内容');
+    }
+    // **finish_reason 校验**：`length`（max_tokens 截断）与 `content_filter`
+    // （内容安全拦截）时此前仍返回 AppSuccess，调用方无法区分完整回复与
+    // 不完整/被过滤内容。
+    final finishReason = first['finish_reason'];
+    if (finishReason == 'length') {
+      return const AppFailure('模型回复因长度限制被截断，请缩短输入后重试');
+    }
+    if (finishReason == 'content_filter') {
+      return const AppFailure('模型回复已被内容安全策略过滤');
     }
     return AppSuccess(content);
   }

@@ -196,7 +196,7 @@ void main() {
 
   group('retentionDays 覆盖与回退', () {
     test('无配置 → 默认 180', () async {
-      expect(await service.retentionDays(), 180);
+      expect(await service.retentionDaysOrNull(), 180);
       expect(
         AppConstants.defaultDeletedRetentionDays,
         180,
@@ -206,13 +206,13 @@ void main() {
 
     test('覆盖值（正整数）生效', () async {
       await putMeta(AppMetadataKeys.deletedRetentionDays, '30');
-      expect(await service.retentionDays(), 30);
+      expect(await service.retentionDaysOrNull(), 30);
     });
 
     test('非法覆盖值（非数字/零/负）回退默认', () async {
       for (final evil in ['abc', '0', '-5', '']) {
         await putMeta(AppMetadataKeys.deletedRetentionDays, evil);
-        expect(await service.retentionDays(), 180, reason: '非法覆盖回退：$evil');
+        expect(await service.retentionDaysOrNull(), 180, reason: '非法覆盖回退：$evil');
       }
     });
 
@@ -220,11 +220,11 @@ void main() {
       // Duration(days:) int64 微秒溢出回绕（约 1.07 亿天）会致 cutoff 失真、
       // 未满保留期墓碑被提前物理删除——钳制到 3650（10 年）。
       await putMeta(AppMetadataKeys.deletedRetentionDays, '999999');
-      expect(await service.retentionDays(), 3650, reason: '超上限钳制');
+      expect(await service.retentionDaysOrNull(), 3650, reason: '超上限钳制');
       await putMeta(AppMetadataKeys.deletedRetentionDays, '3650');
-      expect(await service.retentionDays(), 3650, reason: '恰在上限保留');
+      expect(await service.retentionDaysOrNull(), 3650, reason: '恰在上限保留');
       await putMeta(AppMetadataKeys.deletedRetentionDays, '3651');
-      expect(await service.retentionDays(), 3650, reason: '超 1 天钳制');
+      expect(await service.retentionDaysOrNull(), 3650, reason: '超 1 天钳制');
     });
   });
 
@@ -1200,10 +1200,43 @@ void main() {
     });
   });
 
-  group('retentionDays DB 异常回退（r2）', () {
-    test('数据库已关闭 → 回退默认 180（不崩溃）', () async {
-      await db.close();
-      expect(await service.retentionDays(), 180, reason: 'DB 异常回退默认');
+  group('retentionDays 读取失败（r 修复：不再回退更短默认值）', () {
+    test('无配置行时仍回退默认 180（正常路径不受影响）', () async {
+      // 该分支是"配置不存在"（正常），与"读取抛错"（异常）必须区分。
+      expect(await service.retentionDaysOrNull(), 180,
+          reason: '无配置走默认值');
+    });
+
+    test('读取抛错 → 返回 null 且 run() 跳过本轮（不物理删除）', () async {
+      // 先造一条超期墓碑，证明"读取失败时不会被物理删除"。
+      final old = mapping.utcString(
+        DateTime.now().toUtc().subtract(const Duration(days: 400)),
+      );
+      await db.into(db.actionLogs).insert(
+            ActionLogsCompanion.insert(
+              id: 'log-old',
+              actionType: 'create',
+              deviceId: 'd',
+              occurredAt: old,
+              updatedAt: old,
+              userId: const Value(null),
+              activityId: const Value(null),
+              entryId: const Value(null),
+              message: const Value('old'),
+              deletedAt: Value(old),
+            ),
+          );
+      // 制造读取异常：删除 app_metadata 表使 select 抛错。
+      await db.customStatement('DROP TABLE app_metadata');
+
+      expect(await service.retentionDaysOrNull(), isNull,
+          reason: '保留策略不可知时不得猜默认值做物理删除（会提前删墓碑）');
+      final report = await service.run(cursorOverride: DateTime.now());
+      expect(report.isSuccess, isFalse, reason: '本轮清理应整体跳过并返回失败');
+      // 墓碑仍在（未被提前物理删除）。
+      final remaining = await db.select(db.actionLogs).get();
+      expect(remaining.map((r) => r.id), contains('log-old'),
+          reason: '保留策略不可知时不得删除任何墓碑');
     });
   });
 

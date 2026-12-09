@@ -50,6 +50,26 @@ class UpdateVerifier {
       // I/O）。文件读取类异常在下载器已归为写盘失败；此处只比字符串。
       final actual = result.sha256;
       if (actual == artifact.sha256.toLowerCase()) {
+        // **落盘一致性确认（r 修复）**：上面比的是**网络字节流**的哈希，
+        // 不是落盘内容。写盘环节静默丢字节、或文件在返回后被外部进程/
+        // 清理器截断时，仍会判定通过并把残缺文件交给安装器。校验文件仍在
+        // 且大小与下载声明一致（代价一次 stat，远小于重算哈希）。
+        final file = File(result.filePath);
+        final declared = result.totalBytes;
+        final statOk = await file.exists() &&
+            (declared == null || await file.length() == declared);
+        if (!statOk) {
+          try {
+            await file.delete();
+          } on FileSystemException {
+            residuePaths.add(result.filePath);
+          }
+          if (attempt >= UpdateConfig.redownloadAfterVerificationFailure) {
+            await _clearResidues(residuePaths);
+            return const AppFailure('更新文件写入不完整，请稍后重试');
+          }
+          continue;
+        }
         await _clearResidues(residuePaths);
         return AppSuccess(
           UpdateVerifierResult(
@@ -79,10 +99,15 @@ class UpdateVerifier {
   /// ——包一层防从 downloadAndVerify 逃逸（与下载器一致，保"恒返回 AppResult"）。
   Future<void> _clearResidues(List<String> paths) async {
     if (paths.isEmpty) return;
+    // **只移除删除成功的路径**：原实现结尾无条件 paths.clear()——本轮仍被
+    // 占用（杀毒/索引服务锁定）的路径就此从列表丢失，后续轮次与结束时的
+    // 清理都不会再尝试它，只能靠 stderr 日志人工排查。
+    final stillResidual = <String>[];
     for (final path in paths) {
       try {
         await File(path).delete();
       } on FileSystemException {
+        stillResidual.add(path);
         try {
           stderr.writeln('[update] 清理残留损坏文件失败（仍残留）：$path');
         } catch (_) {
@@ -90,7 +115,9 @@ class UpdateVerifier {
         }
       }
     }
-    paths.clear();
+    paths
+      ..clear()
+      ..addAll(stillResidual);
   }
 }
 

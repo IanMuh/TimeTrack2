@@ -33,10 +33,15 @@ class TnumText extends StatelessWidget {
 }
 
 /// 时长 → `HH:MM:SS`（秒级计时显示用；小时不截断，补零到两位）。
+///
+/// **负值钳到 0**：`Duration.inHours/remainder` 对负数向零截断，会产生
+/// `-1:-5:00` 这类畸形文案；上游 `now.difference(startAt)` 在 startAt 为未来
+/// 时刻（导入数据/系统时钟回拨）时会是负值。
 String formatHms(Duration d) {
-  final h = d.inHours;
-  final m = d.inMinutes.remainder(60);
-  final s = d.inSeconds.remainder(60);
+  final safe = d.isNegative ? Duration.zero : d;
+  final h = safe.inHours;
+  final m = safe.inMinutes.remainder(60);
+  final s = safe.inSeconds.remainder(60);
   String two(int v) => v.toString().padLeft(2, '0');
   return '${h.toString().padLeft(2, '0')}:${two(m)}:${two(s)}';
 }
@@ -44,16 +49,25 @@ String formatHms(Duration d) {
 /// 时长 → 「X 小时 Y 分钟」/「X 小时」/「Y 分钟」（统计读数用）。
 ///
 /// `HH:MM` 形状容易被误读成"某时刻"（如 `2:05` 既像两点五分也像两小时五分），
-/// 统计类文案一律用带单位的中文表述，读起来没有歧义。
-/// 单位词由 [l10n] 注入，保证中英一致（英文为 "Xh Ym"）。
-String formatDurationCn(
+/// 统计类文案一律用带单位的表述，读起来没有歧义。
+///
+/// 单位词**必须**由调用方从 ARB 注入（英文为 `h`/`m`）：不给默认值，编译期
+/// 就会漏传检查出来，避免英文 locale 下渲染成中文单位。
+///
+/// 非零但不足 1 分钟返回「<1{minuteUnit}」：直接截断成 0 会与真正的零时长
+/// 混淆，而该事项在图表里仍有非零占比。
+String formatDuration(
   Duration d, {
-  String hourUnit = '小时',
-  String minuteUnit = '分钟',
+  required String hourUnit,
+  required String minuteUnit,
 }) {
-  final h = d.inHours;
-  final m = d.inMinutes.remainder(60);
-  if (h == 0 && m == 0) return '0$minuteUnit';
+  // 负值钳到 0（同 formatHms：负 Duration 会渲染成 `-1h-5m` 之类畸形文案）。
+  final safe = d.isNegative ? Duration.zero : d;
+  final h = safe.inHours;
+  final m = safe.inMinutes.remainder(60);
+  if (h == 0 && m == 0) {
+    return safe > Duration.zero ? '<1$minuteUnit' : '0$minuteUnit';
+  }
   if (h == 0) return '$m$minuteUnit';
   if (m == 0) return '$h$hourUnit';
   return '$h$hourUnit$m$minuteUnit';

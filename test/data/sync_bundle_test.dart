@@ -300,6 +300,60 @@ void main() {
       expect(after2.name, 'B 新改');
     });
 
+    test('LWW 平局收敛：updatedAt 相等时双端合并结果一致', () async {
+      // 同一行、同一 updatedAt、不同内容 —— 粗粒度时钟下的并发编辑。
+      // 若平局一律"本地胜"，A→B 与 B→A 会各留自己的值，双端永不收敛。
+      final local = await seedActivity(deviceA, 'AAA');
+      final sameTime = local.updatedAt;
+      final remote = local.copyWith(name: 'ZZZ');
+
+      // 方向 1：A 本地 AAA，合并远端 ZZZ。
+      await deviceA.syncBundle.mergeBundle(SyncBundle(
+        schemaVersion: 2,
+        exportedAt: DateTime.now(),
+        sourceDeviceId: 'devB',
+        activities: [remote.copyWith(updatedAt: sameTime)],
+      ));
+      final afterA = (await deviceA.activities.activities()).requireValue()
+          .firstWhere((x) => x.id == local.id);
+
+      // 方向 2：B 本地 ZZZ，合并远端 AAA。
+      await deviceB.syncBundle.mergeBundle(SyncBundle(
+        schemaVersion: 2,
+        exportedAt: DateTime.now(),
+        sourceDeviceId: 'devB',
+        activities: [local.copyWith(name: 'ZZZ', updatedAt: sameTime)],
+      ));
+      await deviceB.syncBundle.mergeBundle(SyncBundle(
+        schemaVersion: 2,
+        exportedAt: DateTime.now(),
+        sourceDeviceId: 'devA',
+        activities: [local.copyWith(updatedAt: sameTime)],
+      ));
+      final afterB = (await deviceB.activities.activities()).requireValue()
+          .firstWhere((x) => x.id == local.id);
+
+      expect(afterA.name, afterB.name,
+          reason: '平局必须有确定性裁决，双端收敛到同一内容（当前为 $afterA / $afterB）');
+    });
+
+    test('LWW 平局且远端为墓碑：删除永远赢（本地存活行被删）', () async {
+      final alive = await seedActivity(deviceA, '同刻删除');
+      final tombstone = alive.copyWith(
+        deletedAt: alive.updatedAt,
+        updatedAt: alive.updatedAt,
+      );
+      await deviceA.syncBundle.mergeBundle(SyncBundle(
+        schemaVersion: 2,
+        exportedAt: DateTime.now(),
+        sourceDeviceId: 'devB',
+        activities: [tombstone],
+      ));
+      final visible = (await deviceA.activities.activities()).requireValue();
+      expect(visible.map((x) => x.id), isNot(contains(alive.id)),
+          reason: '平局时远端墓碑胜过本地存活行');
+    });
+
     test('删除传播：A 软删的行合并到 B 后 B 也不可见', () async {
       final a = await seedActivity(deviceA, '待删');
       await deviceA.activities.deleteActivity(a);

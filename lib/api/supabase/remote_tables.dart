@@ -1,12 +1,14 @@
 /// 远程表访问抽象：云同步编排（CloudSyncEngine）只依赖此网关，不触达
 /// supabase client——编排逻辑可注入 mock 网关做单元测试。
 ///
-/// 网关覆盖 5 张业务表 + 配置单例（profile_settings），行均为
+/// 网关覆盖 6 张业务表 + 配置单例（profile_settings），行均为
 /// viewmodels `toMap` 形态的 `Map<String, Object?>`（字段键与本地模型一致）。
 ///
 /// 约束：
-/// - `table` 仅允许 5 张业务表 + `profile_settings`（实现必须白名单校验，
-///   拒绝未知值——防误操作非白名单表）；
+/// - `table` 仅允许 6 张业务表 + `profile_settings`（实现必须白名单校验，
+///   拒绝未知值——防误操作非白名单表）。6 张表：activities /
+///   activity_categories / activity_category_links / time_entries /
+///   action_logs / tracking_rules；
 /// - `ids` / `rows` 单次传入**有界**（建议 ≤ 500）：实现按固定块**内部分批**
 ///   （`fetchRemoteUpdatedAt` 的 `id in` 分批、`upsertRows` 分批 upsert），
 ///   不因单次超大列表一次打爆请求——但内存占用与请求次数随列表长度线性

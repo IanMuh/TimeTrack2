@@ -282,9 +282,11 @@ class CategoryStore {
     final paths = <String, String>{};
     final nameChains = <String, List<String>>{};
     for (final category in _all) {
+      // ancestors 构建时已用 `_categoryById.containsKey` 截断，链里不可能出现
+      // 悬空 id；这里直接映射即可（不需要再判空）。
       final names = <String>[
         for (final id in ancestors[category.id] ?? const <String>[])
-          if (_categoryById[id] != null) _categoryById[id]!.name,
+          _categoryById[id]!.name,
         category.name,
       ];
       paths[category.id] = names.join(' / ');

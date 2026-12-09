@@ -49,13 +49,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 坐标：柱在中间，y 按 24h 满格折算（轴 26px 底部）。
+  /// 坐标：柱在**绘图区**（扣掉左侧 42px 轴标签）的中心，y 按 24h 满格折算。
+  ///
+  /// 不能用整个控件中点 + 魔法偏移：绘图区左侧被 y 轴占掉 42px，按整控件
+  /// 中点算出的 x 只落在柱边缘 1px 上，轴宽/柱宽一微调就会脱靶。
   Offset pointFor(WidgetTester tester, int minutes) {
     final rect = tester.getRect(find.byType(BarChart));
     final bottom = rect.bottom - 26;
     final usableH = bottom - rect.top;
+    final barCenterX = rect.left + 42 + (rect.width - 42) / 2;
     return Offset(
-      rect.center.dx + 8,
+      barCenterX,
       bottom - usableH * (minutes / (24 * 60)),
     );
   }
@@ -126,20 +130,17 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    // 标签文案存在。
-    expect(find.textContaining('学习'), findsAtLeastNWidgets(1));
-    // 标签与指针不重叠（左右偏移），且垂直居中在指针附近（不是画在柱顶）。
+    // 标签必须真的渲染出来：`学习` 在图例里也有，用时长文案定位标签。
     final label = find.textContaining('3小时30分钟');
-    if (label.evaluate().isNotEmpty) {
-      final labelRect = tester.getRect(label.first);
-      expect(
-        labelRect.contains(p),
-        isFalse,
-        reason: '标签不应覆盖指针位置',
-      );
-      // 垂直方向应接近指针（±60），而不是跑到柱顶（约 y=40）。
-      expect((labelRect.center.dy - p.dy).abs(), lessThan(60));
-    }
+    expect(label, findsOneWidget, reason: '悬浮标签应渲染');
+    final labelRect = tester.getRect(label);
+    expect(
+      labelRect.contains(p),
+      isFalse,
+      reason: '标签不应覆盖指针位置',
+    );
+    // 垂直方向应接近指针（±60），而不是跑到柱顶（约 y=40）。
+    expect((labelRect.center.dy - p.dy).abs(), lessThan(60));
 
     await gesture.removePointer();
     await tester.pumpAndSettle();

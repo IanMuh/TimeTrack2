@@ -236,7 +236,6 @@ class _TimerPageState extends ConsumerState<TimerPage> {
           recording: recording,
           runningName: running.activityName,
           runningColor: running.activityColor,
-          runningPath: _pathOfActivity(running.activityId),
           elapsed: running.isRunning
               ? now.difference(running.startAt!)
               : Duration.zero,
@@ -253,24 +252,6 @@ class _TimerPageState extends ConsumerState<TimerPage> {
       ],
     );
     return PageFrame(maxWidth: AppContentWidth.timer, child: content);
-  }
-
-  String? _pathOfActivity(String? activityId) {
-    if (activityId == null) return null;
-    final primary = _primaryCategoryIdOf(activityId);
-    if (primary == null) return null;
-    // 完整路径名（根 → 自身）由 store 统一提供：ancestorChains 是 id 链，
-    // 直接 join 会把 UUID 当名字显示。
-    return _categories.categoryPaths[primary];
-  }
-
-  String? _primaryCategoryIdOf(String activityId) {
-    for (final link in _categories.links) {
-      if (link.activityId == activityId && link.isPrimary) {
-        return link.categoryId;
-      }
-    }
-    return null;
   }
 
   Map<String, Set<String>> _categoryIdsByActivity() {

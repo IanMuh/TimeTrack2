@@ -1141,7 +1141,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get active => '已选中';
 
   @override
-  String get categoryDeleteHint => '将删除此分类、N 个子分类与 N 个活动的关联（可撤销）';
+  String categoryDeleteHint(int categories, int activities) {
+    return '将删除此分类、$categories 个子分类与 $activities 个活动的关联（可撤销）';
+  }
 
   @override
   String get categoryUpdated => '分类已更新';
@@ -1405,7 +1407,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stSelectionEmpty => '未选择任何分类或事项';
 
   @override
-  String get stSelectionEmptyHint => '在左侧勾选要纳入统计的分类或事项';
+  String get stSelectionEmptyHint => '勾选要纳入统计的分类或事项';
+
+  @override
+  String get stSelectionNoData => '所选分类或事项在此范围内没有记录';
+
+  @override
+  String get stSelectionNoDataHint => '换个范围，或勾选其它分类与事项';
+
+  @override
+  String get stUnknownActivity => '未知事项';
 
   @override
   String get stTotal => '总计';
@@ -1661,7 +1672,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsWipeDialogBody =>
-      '此操作将永久删除全部时间条目、活动与设置，无法撤销。清除前请先导出备份，以免数据丢失。';
+      '此操作将永久删除本设备上的全部时间条目、活动与设置，无法撤销。云端数据不会被删除（已同步的内容仍保留在云上）。清除前请先导出备份，以免数据丢失。';
 
   @override
   String get settingsWipeCancel => '取消';
@@ -1981,6 +1992,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsUpdateInstalling => '正在安装更新…';
+
+  @override
+  String get settingsUpdateInstall => '立即安装';
 
   @override
   String get settingsUpdateRestartRequired => '重启后生效';

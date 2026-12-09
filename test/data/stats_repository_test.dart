@@ -490,6 +490,8 @@ void main() {
       final segments = days.single.segments;
       expect(segments, hasLength(3)); // top2 + 其他
       expect(segments.last.label, '其他');
+      expect(segments.last.isOthers, isTrue, reason: '合并段必须带身份标记');
+      expect(segments.first.isOthers, isFalse, reason: '真实事项不是合并段');
       // 其他 = 事项2(20) + 事项3(15)
       expect(segments.last.duration, const Duration(minutes: 35));
       expect(days.single.total, const Duration(minutes: 90));
@@ -553,6 +555,17 @@ void main() {
       // 有数据的那天正常。
       expect(days[2].total, const Duration(hours: 1));
       expect(days[3].total, Duration.zero);
+    });
+
+    test('非零点 rangeEnd → 当天也要补一根柱（含当天部分时段）', () {
+      // 自定义区间 12/3 15:00 结束：12/3 当天仍有 00:00–15:00 要统计。
+      final days = h.stats.buildBarDays(
+        const [],
+        rangeStart: DateTime(2026, 12, 3),
+        rangeEnd: DateTime(2026, 12, 3, 15),
+      );
+      expect(days, hasLength(1));
+      expect(days.single.day, DateTime(2026, 12, 3));
     });
 
     test('范围为空时仍返回空（不补天）', () {
