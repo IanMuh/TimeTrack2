@@ -239,11 +239,12 @@ class _SelectionRow extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: onToggle,
                 child: Center(
+                  // 点击由外层 GestureDetector 统一接管；内层不传 onChanged
+                  // （传了也是死代码，且一旦去掉 IgnorePointer 会双触发 toggle）。
                   child: IgnorePointer(
                     child: AppCheckbox(
                       checked: selected,
                       size: 16,
-                      onChanged: (_) => onToggle(),
                     ),
                   ),
                 ),

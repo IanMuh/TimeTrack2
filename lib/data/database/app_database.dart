@@ -439,11 +439,14 @@ class AppDatabase extends _$AppDatabase {
       'ON tracking_rules (activity_id)',
     );
     // **同步增量索引（其余 5 张业务表）**：各仓储的 `xxxSince(since)` 都按
-    // `updated_at >= ?` 查询且**包含墓碑行**（删除必须能传播），而上面的部分
-    // 索引首列是 start_at / is_favorite / occurred_at 等、谓词为
-    // `deleted_at IS NULL`——既用不上首列、也滤掉了墓碑，云同步每次拉取都会
-    // 全表扫描并随数据量线性劣化。这里补 `(user_id, updated_at)` 普通索引
-    // （不带部分谓词，覆盖含墓碑的全量增量查询）。
+    // `updated_at >= ? ORDER BY updated_at` 查询且**包含墓碑行**（删除必须能
+    // 传播），而上面的部分索引首列是 start_at / is_favorite / occurred_at 等、
+    // 谓词为 `deleted_at IS NULL`——既用不上首列、也滤掉了墓碑，云同步每次
+    // 拉取都会全表扫描并随数据量线性劣化。
+    //
+    // **列序必须是 `(updated_at, user_id)`**：查询只有 `updated_at >= ?` 范围
+    // 谓词（本地没有 `WHERE user_id = ? AND ...`），`user_id` 作前导列无法用于
+    // 范围定位、也无法满足 ORDER BY；`user_id` 放次列作为覆盖列即可。
     //
     // **表存在性保护**：旧版库在升级途中可能尚未建表（如 v1 库还没
     // sync_peers），对不存在的表 CREATE INDEX 会抛错并使 beforeOpen 失败。
@@ -472,10 +475,10 @@ class AppDatabase extends _$AppDatabase {
       await createIndexIfTableExists(
         table,
         'idx_${table}_sync',
-        'user_id, updated_at',
+        'updated_at, user_id',
       );
     }
-    // sync_peers 按 kind 取最新（LAN 对端查询），同样缺索引。
+    // sync_peers 按 kind 取最新（LAN 对端查询）。
     await createIndexIfTableExists(
       'sync_peers',
       'idx_sync_peers_kind_updated',

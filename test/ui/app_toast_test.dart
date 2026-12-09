@@ -134,6 +134,28 @@ void main() {
       expect(find.text('已删除'), findsNothing, reason: '动作即消费，点完收起');
     });
 
+    testWidgets('动作内再弹新提示：新提示不被旧动作的收起误删', (tester) async {
+      await _pumpHost(tester);
+      final context = tester.element(find.byType(Scaffold));
+      AppToast.show(
+        context,
+        message: '已删除',
+        action: '撤销',
+        // 点「撤销」后立刻弹一条新提示——旧实现的无参数全局 dismiss()
+        // 会把这条新提示一并移除（新提示瞬消）。
+        onAction: () => AppToast.show(context, message: '已撤销'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已删除'), findsOneWidget);
+
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已删除'), findsNothing, reason: '旧提示收起');
+      expect(find.text('已撤销'), findsOneWidget,
+          reason: 'onAction 内新弹的提示必须存活');
+    });
+
     testWidgets('错误提示加图标且用 longDuration', (tester) async {
       await _pumpHost(tester);
       final context = tester.element(find.byType(Scaffold));

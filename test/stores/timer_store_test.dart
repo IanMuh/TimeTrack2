@@ -373,6 +373,42 @@ void main() {
       expect(result, isA<AppSuccess<void>>()); // 恢复完成
       expect(h.revision.value, afterAdd + 1); // dispose 后仍 bump
     });
+
+    test('stopRunning 失败：manualSessionHold 不被污染（不永久阻断自动记录）', () async {
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      await h.timer.switchToActivity(a.id, at: DateTime(2026, 8, 14, 10));
+      final before = h.timer.manualSessionHold;
+
+      // 制造仓储层失败：把 entries 指向的库换成已关闭的库，使
+      // `entries.runningEntry()` 抛错（异常路径）。
+      // 注：drift 关闭后查询抛 StateError（Error 子类），正好覆盖
+      // "异常路径也要回滚"这条（原修复只覆盖 AppFailure 分支）。
+      await h.db.close();
+      await expectLater(
+        h.timer.stopRunning(at: DateTime(2026, 8, 14, 11)),
+        throwsA(anything),
+        reason: '关闭库后应抛错',
+      );
+      expect(h.timer.manualSessionHold, before,
+          reason: '异常路径同样不得让自动记录被永久阻断');
+    });
+
+    test('deleteEntry 删除运行中条目：runningEntry 缓存被同步清空', () async {
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      final switched =
+          (await h.timer.switchToActivity(a.id, at: DateTime(2026, 8, 14, 10)))
+              .requireValue();
+      expect(h.timer.runningEntry?.id, switched.id);
+
+      final deleted = await h.timer.deleteEntry(switched.id);
+      expect(deleted.isSuccess, isTrue);
+      // 删除运行条目后缓存必须立刻不再指向已软删行（原实现是 fire-and-forget，
+      // notify 时监听方仍会读到旧行）。
+      expect(h.timer.runningEntry?.id, isNot(switched.id),
+          reason: '不得继续把已删除条目当作运行中');
+    });
   });
 
   group('TimerStore undo/redo 往返', () {

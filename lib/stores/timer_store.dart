@@ -31,8 +31,6 @@
 /// 会让时序不一致的恢复被拒）。
 library;
 
-import 'dart:async' show unawaited;
-
 import '../data/repositories/time_entry_repository.dart';
 import '../utils/result.dart';
 import '../viewmodels/time_entry.dart';
@@ -330,6 +328,12 @@ class TimerStore {
       _recordSwitchOrStop('停止', beforeRunning, result.requireValue(), oldRunningAfter);
       _afterWrite();
       return result;
+    } on Object {
+      // **异常路径同样回滚保持态（r 修复）**：上面只覆盖了 AppFailure 分支，
+      // `entries.runningEntry()` / `stopRunning()` 抛异常时 `_manualHold` 会
+      // 停在 true——自动记录被永久阻断，与本修复目标正好相反。
+      _manualHold = previousHold;
+      rethrow;
     } finally {
       _endWrite();
     }
@@ -596,12 +600,14 @@ class TimerStore {
           ),
         ],
       );
-      // **删除运行中条目后刷新缓存（r 修复）**：原实现不刷新——`_runningEntry`
-      // 仍指向已软删行，`_onClockTick` 会继续通知、UI 显示"正在记录已删除
-      // 条目"，直到下次 refresh（仅初始化/undo/updateEntry 触发）才纠正。
-      // 刷新同时让在途 refresh 的旧结果失效。
+      // **删除运行中条目：同步纠正缓存 + 等刷新确认（r 修复）**。原实现只
+      // 做 fire-and-forget refresh：`_afterWrite()` 的 notify 先于查询落地，
+      // 监听方此刻读 `runningEntry` 仍拿到已软删的旧行，`_onClockTick` 也继续
+      // 按旧缓存通知（正是要消除的"UI 显示正在记录已删除条目"）。
+      // 与 `updateEntry` 的 `await refresh()` 风格一致。
+      if (_runningEntry?.id == entryId) _runningEntry = null;
       _invalidateInflightRefresh();
-      unawaited(refresh());
+      await refresh();
       _afterWrite();
       return result;
     } finally {

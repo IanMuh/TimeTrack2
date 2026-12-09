@@ -341,6 +341,66 @@ void main() {
     }
   });
 
+  test('v3 迁移幂等：user_version 回退到 2 但列已存在时重开不抛 duplicate column',
+      () async {
+    // 本次修复的场景：v3 分支的 6 条手工 ALTER 原先没有存在性检查——一旦
+    // 该分支在"列已加、schemaVersion 未提交"或手工修库后重跑，会因
+    // `duplicate column name` 抛错使 beforeOpen 中断、**应用启动失败**。
+    final dir = Directory.systemTemp.createTempSync('timetrack-migrate-v3idem');
+    final file = File('${dir.path}/v3idem.sqlite');
+    try {
+      // 建一个完整的 v5 库（含全部列），再把 user_version 回退为 2 —— 此时
+      // onUpgrade 会重跑 from<3 分支，但 6 列都已存在。
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        raw.execute('PRAGMA user_version = 2');
+      } finally {
+        raw.close();
+      }
+
+      // 重开：迁移必须幂等通过，且 user_version 推进到 5。
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final version = (await reopened
+                .customSelect('PRAGMA user_version')
+                .get())
+            .first
+            .data['user_version'];
+        expect(version, 5,
+            reason: '幂等重跑后版本必须推进到 5（不因 duplicate column 中断）');
+        // 列仍在（未被破坏）。
+        final cols = await reopened
+            .customSelect("SELECT name FROM pragma_table_info('profile_settings')")
+            .get();
+        final names = cols.map((r) => r.data['name']).toSet();
+        expect(names, containsAll([
+          'theme_mode',
+          'week_start_day',
+          'use24_hour_format',
+          'default_record_minutes',
+          'quick_reminder_enabled',
+          'background_tracking_enabled',
+        ]));
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
   test('v3 错误列名存量库：v4 迁移原地修复 use24_hour_format 且设置可写', () async {
     // **真实故障场景（用户反馈“无法使用暗色模式”）**：v3 迁移把
     // use24HourFormat 手写成 use_24_hour_format，已升级到 v3 的库因此每次

@@ -101,6 +101,15 @@ class AppSlider extends StatelessWidget {
   final String? valueText;
   final bool disabled;
 
+  /// 命中区高度（含触控留白；轨道本身仅 6px）。
+  static const double _hitHeight = 28;
+
+  /// 轨道粗细。
+  static const double _trackHeight = 6;
+
+  /// 滑块圆钮直径。
+  static const double _thumbSize = 16;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -118,7 +127,7 @@ class AppSlider extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          height: 28,
+          height: _hitHeight,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final width = constraints.maxWidth;
@@ -137,7 +146,7 @@ class AppSlider extends StatelessWidget {
                     children: [
                       // 轨道
                       Container(
-                        height: 6,
+                        height: _trackHeight,
                         decoration: BoxDecoration(
                           color: scheme.outlineVariant.withValues(alpha: 0.6),
                           borderRadius: BorderRadius.circular(3),
@@ -149,7 +158,7 @@ class AppSlider extends StatelessWidget {
                       FractionallySizedBox(
                         widthFactor: fraction,
                         child: Container(
-                          height: 6,
+                          height: _trackHeight,
                           decoration: BoxDecoration(
                             color: scheme.primary,
                             borderRadius: BorderRadius.circular(3),
@@ -158,12 +167,16 @@ class AppSlider extends StatelessWidget {
                       ),
                       // 圆钮在 Stack 顶层按几何位置定位：left = 轨道宽 × fraction
                       // − 半身位，圆心始终落在进度点上且不被压扁。
+                      // **垂直居中按 28px 命中区算**（不是 6px 轨道）：Stack 被
+                      // 外层 SizedBox(height: 28) tight 约束到 28px 高，6px 轨道
+                      // 由 alignment 居中在 y=11..17；圆钮须同在该区域内居中。
                       Positioned(
-                        left: width * fraction - 8,
-                        top: (6 - 16) / 2,
+                        left: (width * fraction - _thumbSize / 2)
+                            .clamp(0.0, (width - _thumbSize).clamp(0.0, double.infinity)),
+                        top: (_hitHeight - _thumbSize) / 2,
                         child: Container(
-                          width: 16,
-                          height: 16,
+                          width: _thumbSize,
+                          height: _thumbSize,
                           decoration: BoxDecoration(
                             color: Colors.white,
                             shape: BoxShape.circle,
