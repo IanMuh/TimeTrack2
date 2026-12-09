@@ -401,6 +401,59 @@ void main() {
     }
   });
 
+  test('表达式索引（pragma_index_info.name 为 NULL）：重开不抛错且被重建', () async {
+    // 本方法在 beforeOpen 中执行——表达式索引的 pragma_index_info.name 为
+    // NULL，若用 `as String` 强转会抛 TypeError 使整库打不开。本用例锁定
+    // `as String? ?? ''` 的兜底（改回 `as String` 时本用例失败）。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxexpr');
+    final file = File('${dir.path}/idxexpr.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        // 表达式索引：pragma_index_info.name 返回 NULL。
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries(lower(user_id))',
+        );
+      } finally {
+        raw.close();
+      }
+
+      // 重开：不得抛错（NULL 强转会在此崩溃），且索引被重建为期望列序。
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final cols = await reopened
+            .customSelect(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .get();
+        expect(
+          cols.map((r) => r.data['name']).toList(),
+          ['updated_at', 'user_id'],
+          reason: '表达式索引被识别为列序不符并重建（不因 NULL 强转崩溃）',
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
   test('列序已一致的同步索引：重开时零成本跳过（不被重建）', () async {
     // 本用例锁定"跳过路径"：把实现退回无条件 DROP+CREATE（上一轮那个 high）
     // 时，索引会被重建 → sqlite_master.sql 的书写形态被改写 → 断言失败。
