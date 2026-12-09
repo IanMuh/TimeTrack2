@@ -2690,6 +2690,12 @@ abstract class AppLocalizations {
   /// **'删除分类'**
   String get logCategoryDelete;
 
+  /// No description provided for @logUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他操作'**
+  String get logUnknown;
+
   /// No description provided for @logRuleUpdate.
   ///
   /// In zh, this message translates to:

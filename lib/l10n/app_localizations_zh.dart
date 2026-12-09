@@ -1360,6 +1360,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get logCategoryDelete => '删除分类';
 
   @override
+  String get logUnknown => '其他操作';
+
+  @override
   String get logRuleUpdate => '规则变更';
 
   @override

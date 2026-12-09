@@ -469,6 +469,7 @@
   "logCategoryCreate": "Create category",
   "logCategoryUpdate": "Update category",
   "logCategoryDelete": "Delete category",
+  "logUnknown": "Other action",
   "logRuleUpdate": "Rule change",
   "logSync": "Sync",
   "stRangeLast7Days": "Last 7 days",

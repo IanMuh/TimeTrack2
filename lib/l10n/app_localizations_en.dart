@@ -1381,6 +1381,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get logCategoryDelete => 'Delete category';
 
   @override
+  String get logUnknown => 'Other action';
+
+  @override
   String get logRuleUpdate => 'Rule change';
 
   @override

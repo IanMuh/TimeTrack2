@@ -38,7 +38,20 @@ class CategoryNodeTile extends StatefulWidget {
 }
 
 class _CategoryNodeTileState extends State<CategoryNodeTile> {
-  Offset _lastPosition = Offset.zero;
+  Offset? _lastPosition;
+
+  /// 长按位置：优先用最近一次 onTapDown 的位置；若长按由辅助功能
+  /// （SemanticsAction.longPress）/键盘触发而未经 onTapDown，则回退到节点
+  /// 自身的屏幕位置——否则菜单会弹到屏幕左上角（Offset.zero）。
+  Offset _menuPosition() {
+    final last = _lastPosition;
+    if (last != null) return last;
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(box.size.center(Offset.zero));
+    }
+    return Offset.zero;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +65,7 @@ class _CategoryNodeTileState extends State<CategoryNodeTile> {
 
     return InkWell(
       onTap: widget.onTap,
-      onLongPress: () => widget.onMenu(node, _lastPosition),
+      onLongPress: () => widget.onMenu(node, _menuPosition()),
       onSecondaryTapDown: (d) => widget.onMenu(node, d.globalPosition),
       onTapDown: (d) => _lastPosition = d.globalPosition,
       child: Padding(

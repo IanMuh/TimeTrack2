@@ -469,6 +469,7 @@
   "logCategoryCreate": "新建分类",
   "logCategoryUpdate": "更新分类",
   "logCategoryDelete": "删除分类",
+  "logUnknown": "其他操作",
   "logRuleUpdate": "规则变更",
   "logSync": "同步",
   "stRangeLast7Days": "近 7 天",

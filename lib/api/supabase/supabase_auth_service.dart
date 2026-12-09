@@ -83,7 +83,9 @@ class SupabaseAuthService {
       controller.onCancel = () {
         _authControllers.remove(controller);
         if (_authControllers.isEmpty) {
-          _authSub?.cancel();
+          // cancel() 返回 Future：丢弃会让其错误变成未捕获异步错误
+          //（与 dispose() 中 unawaited(sub?.cancel()) 的写法对齐）。
+          unawaited(_authSub?.cancel());
           _authSub = null;
         }
       };

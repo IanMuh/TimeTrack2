@@ -897,7 +897,10 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     ActionType.activityDelete => l10n.logActivityDelete,
     ActionType.categoryCreate => l10n.logCategoryCreate,
     ActionType.categoryUpdate => l10n.logCategoryUpdate,
-    _ => t.name,
+    ActionType.categoryDelete => l10n.logCategoryDelete,
+    // 兜底：未显式映射的类型（含 unknown 保留桶）走本地化通用文案，
+    // 不再输出枚举名（英文硬编码违反铁律 6）。
+    _ => l10n.logUnknown,
   };
 
   Color _logColor(ActionType t) => switch (t) {
