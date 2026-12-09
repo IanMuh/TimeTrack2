@@ -229,14 +229,23 @@ class _SelectionRow extends StatelessWidget {
             ),
             // 复选框只有 16px，而根行点行是展开/收起；套一层 32px 透明热区，
             // 让触屏/触控板勾选不至于点不中（也不至于滑到展开）。
+            // **必须用 GestureDetector(opaque) 显式接管整块热区**：SizedBox 只
+            // 扩大布局占位，命中测试仍会穿透到外层行 InkWell——点复选框旁的
+            // 空白会触发展开/收起而非勾选，与注释意图正好相反。
             SizedBox(
               width: 32,
               height: 32,
-              child: Center(
-                child: AppCheckbox(
-                  checked: selected,
-                  size: 16,
-                  onChanged: (_) => onToggle(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggle,
+                child: Center(
+                  child: IgnorePointer(
+                    child: AppCheckbox(
+                      checked: selected,
+                      size: 16,
+                      onChanged: (_) => onToggle(),
+                    ),
+                  ),
                 ),
               ),
             ),

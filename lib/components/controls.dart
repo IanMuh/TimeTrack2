@@ -131,6 +131,9 @@ class AppSlider extends StatelessWidget {
                   opacity: disabled ? 0.5 : 1,
                   child: Stack(
                     alignment: Alignment.centerLeft,
+                    // 圆钮向右平移半个身位（圆心对齐进度点），会超出 Stack 边缘
+                    // ——默认 Clip.hardEdge 会裁掉右半，改 none。
+                    clipBehavior: Clip.none,
                     children: [
                       // 轨道
                       Container(
@@ -140,9 +143,9 @@ class AppSlider extends StatelessWidget {
                           borderRadius: BorderRadius.circular(3),
                         ),
                       ),
-                      // 进展段 + 圆钮（按占比定位；圆钮在段右缘，向渲染侧
-                      // 平移半个身位使其圆心对齐进度点——Transform 不参与
-                      // 布局约束，避免负 margin 断言）。
+                      // 进展段（纯色条，不承载圆钮——FractionallySizedBox 会把
+                      // tight 宽度传给子树，fraction 很小时 16px 圆钮被压扁、
+                      // fraction=0 时完全不可见）。
                       FractionallySizedBox(
                         widthFactor: fraction,
                         child: Container(
@@ -151,28 +154,30 @@ class AppSlider extends StatelessWidget {
                             color: scheme.primary,
                             borderRadius: BorderRadius.circular(3),
                           ),
-                          alignment: Alignment.centerRight,
-                          child: Transform.translate(
-                            offset: const Offset(8, 0),
-                            child: Container(
-                              width: 16,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: scheme.outlineVariant,
-                                  width: 1,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x33000000),
-                                    blurRadius: 3,
-                                    offset: Offset(0, 1),
-                                  ),
-                                ],
-                              ),
+                        ),
+                      ),
+                      // 圆钮在 Stack 顶层按几何位置定位：left = 轨道宽 × fraction
+                      // − 半身位，圆心始终落在进度点上且不被压扁。
+                      Positioned(
+                        left: width * fraction - 8,
+                        top: (6 - 16) / 2,
+                        child: Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: scheme.outlineVariant,
+                              width: 1,
                             ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
                           ),
                         ),
                       ),

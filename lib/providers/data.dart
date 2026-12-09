@@ -124,13 +124,19 @@ final activitiesProvider = FutureProvider<List<Activity>>((ref) async {
   };
 });
 
-/// 唯一未分配活动的 id（null = 数据异常/尚未 seed）。
+/// 唯一未分配活动的 id（null = 尚未 seed）。
+///
+/// **失败不再吞成 null（r 修复）**：原实现把 `AppFailure` 一律映射为 null，
+/// 与"尚未 seed"在同一类型上不可区分——调用方拿到 null 后会按"没有未分配
+/// 活动"继续（条目显示为未知事项 / 跳过归入未分配），真实数据库故障被掩盖。
+/// 现在失败抛 [DataQueryException]，UI 走 AsyncError/重试路径（与本文件其余
+/// provider 口径一致）。
 final unassignedActivityIdProvider = FutureProvider<String?>((ref) async {
   ref.watch(dataRevisionProvider);
   final result = await ref.watch(activityRepositoryProvider).unassignedActivity();
   return switch (result) {
     AppSuccess<Activity>(:final value) => value.id,
-    AppFailure<Activity>() => null,
+    AppFailure<Activity>(:final message) => throw DataQueryException(message),
   };
 });
 

@@ -261,9 +261,20 @@ class _ToastHostState extends State<_ToastHost>
                               const SizedBox(width: 4),
                               TextButton(
                                 onPressed: () {
-                                  widget.onAction?.call();
-                                  // 动作即消费：点完立刻收起，避免残留旧提示。
-                                  widget.onDismissRequested();
+                                  try {
+                                    widget.onAction?.call();
+                                  } finally {
+                                    // **仅收起本条（r 修复）**：`onAction` 若再次
+                                    // 调用 AppToast.show(...)（如「撤销」后立刻
+                                    // 提示「已撤销」），无参数的全局 dismiss()
+                                    // 会把刚插入的新提示一并移除（新提示瞬消）。
+                                    if (identical(
+                                      AppToast._current,
+                                      widget.ownerEntry,
+                                    )) {
+                                      widget.onDismissRequested();
+                                    }
+                                  }
                                 },
                                 style: TextButton.styleFrom(
                                   foregroundColor: accent,

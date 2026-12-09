@@ -31,6 +31,8 @@
 /// 会让时序不一致的恢复被拒）。
 library;
 
+import 'dart:async' show unawaited;
+
 import '../data/repositories/time_entry_repository.dart';
 import '../utils/result.dart';
 import '../viewmodels/time_entry.dart';
@@ -236,11 +238,26 @@ class TimerStore {
   /// 刷新运行条目缓存（时钟 tick 或外部数据变更后调用）。
   Future<void> refresh() async {
     if (_disposed) return; // dispose 后静默跳过（防 async 恢复执行崩溃）
+    // **代际校验（r 修复）**：原实现 await 之后直接覆盖 `_runningEntry`。
+    // 慢查询与写路径（switch/stop 中同步设置 `_runningEntry = after`）或另一路
+    // refresh 并发时，旧值可能在写路径之后落地，把缓存覆盖回切换前状态。
+    // 而 `_onClockTick` 只在 `_runningEntry != null` 时通知且不重查库——一旦被
+    // 覆盖成 null，计时 tick 永久静默、UI 计时冻结。
+    // 本路刷新占据最新代际：之后发起的 refresh / 写路径会再次递增，
+    // 使本路的过期结果被丢弃。
+    final generation = ++_refreshGeneration;
     final running = await entries.runningEntry();
     if (_disposed) return; // await 期间可能已 dispose
+    if (generation != _refreshGeneration) return; // 期间有更新的刷新/写路径：丢弃本结果
     _runningEntry = running;
     _notifyChanged();
   }
+
+  /// 刷新代际：写路径与每次 refresh 发起时递增，用于丢弃过期的异步结果。
+  int _refreshGeneration = 0;
+
+  /// 让在途 refresh 的结果失效（写路径已同步设好缓存后调用）。
+  void _invalidateInflightRefresh() => _refreshGeneration++;
 
   // ---------------------------------------------------------------------------
   // 写路径（全部经 undo + dataRevision + ActionLog）
@@ -272,6 +289,7 @@ class TimerStore {
       }
       _lastAction = after;
       _runningEntry = after; // 写路径同步刷新运行条目缓存（时钟 tick 不触发 refresh）
+      _invalidateInflightRefresh(); // 让在途 refresh 的旧结果失效
       if (!isAuto) {
         _manualHold = true; // 手动选择：自动记录让位（切换防冲突，批次 5c）
       }
@@ -286,6 +304,7 @@ class TimerStore {
   /// 停止当前活动（切到未分配）。
   Future<AppResult<TimeEntry>> stopRunning({DateTime? at}) async {
     if (!_tryBeginWrite()) return const AppFailure('操作进行中，请稍后再试');
+    final previousHold = _manualHold;
     try {
       // 手动/自动停止都进入保持态：停止是显式意图（"未在记录"同样受保护，
       // 防自动记录在用户刚停止后立即重新拉起——批次 5c 切换防冲突）。
@@ -293,6 +312,10 @@ class TimerStore {
       final beforeRunning = await entries.runningEntry();
       final result = await entries.stopRunning(at: at);
       if (result case AppFailure<TimeEntry> failure) {
+        // **失败回滚保持态（r 修复）**：原实现无条件置位且不回滚——停止失败
+        // 后 `manualSessionHold` 恒真，自动记录被永久阻断且用户毫无感知
+        //（正是批次 6b 要解决的"误判功能损坏"）。
+        _manualHold = previousHold;
         return failure;
       }
       // 采集操作后旧运行实际状态（已结束 endAt）——undo after 快照需可校验。
@@ -303,6 +326,7 @@ class TimerStore {
       }
       _lastAction = result.requireValue();
       _runningEntry = result.requireValue(); // stop 后新运行（未分配）条目
+      _invalidateInflightRefresh(); // 让在途 refresh 的旧结果失效
       _recordSwitchOrStop('停止', beforeRunning, result.requireValue(), oldRunningAfter);
       _afterWrite();
       return result;
@@ -572,6 +596,12 @@ class TimerStore {
           ),
         ],
       );
+      // **删除运行中条目后刷新缓存（r 修复）**：原实现不刷新——`_runningEntry`
+      // 仍指向已软删行，`_onClockTick` 会继续通知、UI 显示"正在记录已删除
+      // 条目"，直到下次 refresh（仅初始化/undo/updateEntry 触发）才纠正。
+      // 刷新同时让在途 refresh 的旧结果失效。
+      _invalidateInflightRefresh();
+      unawaited(refresh());
       _afterWrite();
       return result;
     } finally {
