@@ -132,22 +132,23 @@ class TimeEntry {
     // **互斥组合断言（r 修复）**：`clearX` 为 true 时会静默丢弃同时传入的
     // 对应值（如 `clearEndAt: true, endAt: someTime` 里 endAt 被忽略），
     // 调用方写错不会报错，容易产生非预期的字段丢失。
-    assert(
-      !(clearEndAt && endAt != null),
-      'clearEndAt 与 endAt 互斥（clear 会丢弃 endAt）',
-    );
-    assert(
-      !(clearUserId && userId != null),
-      'clearUserId 与 userId 互斥（clear 会丢弃 userId）',
-    );
-    assert(
-      !(clearActivityColorSnapshot && activityColorSnapshot != null),
-      'clearActivityColorSnapshot 与 activityColorSnapshot 互斥',
-    );
-    assert(
-      !(clearDeletedAt && deletedAt != null),
-      'clearDeletedAt 与 deletedAt 互斥（clear 会丢弃 deletedAt）',
-    );
+    // **运行时校验（非 assert）**：release 下 assert 被剥离，`clearEndAt: true`
+    // 与 `endAt` 同时给出会静默丢弃 endAt，把本该结束的条目落成"运行中"
+    //（时长无限增长）——与本类构造器第 27-33 行"release 下仍兜底"的口径一致。
+    if (clearEndAt && endAt != null) {
+      throw ArgumentError('clearEndAt 与 endAt 互斥（clear 会丢弃 endAt）');
+    }
+    if (clearUserId && userId != null) {
+      throw ArgumentError('clearUserId 与 userId 互斥（clear 会丢弃 userId）');
+    }
+    if (clearActivityColorSnapshot && activityColorSnapshot != null) {
+      throw ArgumentError(
+        'clearActivityColorSnapshot 与 activityColorSnapshot 互斥',
+      );
+    }
+    if (clearDeletedAt && deletedAt != null) {
+      throw ArgumentError('clearDeletedAt 与 deletedAt 互斥');
+    }
     return TimeEntry(
       id: id ?? this.id,
       userId: clearUserId ? null : userId ?? this.userId,

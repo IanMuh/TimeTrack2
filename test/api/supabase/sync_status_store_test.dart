@@ -684,6 +684,8 @@ void main() {
         final aBefore = (await store.read(userId: 'user-A')).requireValue();
         expect(aBefore.lastSuccessfulSyncAt, isNotNull,
             reason: '前置：user-A 已有游标');
+        expect(aBefore.lastTarget, isNotNull, reason: '前置：user-A 已有目标');
+        expect(aBefore.lastError, isNotNull, reason: '前置：user-A 已有失败记录');
         await store.markSuccess(
           syncedAt: t.add(const Duration(minutes: 1)),
           target: SyncTarget.supabase,

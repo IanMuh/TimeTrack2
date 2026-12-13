@@ -55,6 +55,9 @@ class LanStore {
   String? _lastError;
   SyncPeer? _clientPeer;
 
+  /// 对端读取失败文案（用于区分"本方法写入的错误"与 sync/pair 的错误）。
+  static const _peerReadErrorMessage = '读取 LAN 配对信息失败';
+
   /// 当前主机实例（null = 从未启动过）。
   LanSyncServer? get server => _server;
 
@@ -82,12 +85,16 @@ class LanStore {
     if (_disposed) return;
     if (result.isSuccess) {
       _clientPeer = result.requireValue();
+      // **只清本方法写入的错误**（保留 syncClient/pairClient 的失败提示）。
+      if (_lastError == _peerReadErrorMessage) _lastError = null;
       onChanged?.call();
       return;
     }
     // **失败不再静默（r 修复）**：原先忽略失败——设置页会显示"未配对"而
-    // 实际是读取失败，难以排查。落 _lastError 并通知，同时保留空对端状态。
-    _lastError = '读取 LAN 配对信息失败';
+    // 实际是读取失败，难以排查。落 _lastError 并通知。
+    // 注：不清 _clientPeer（保留内存中的旧对端；若 DB 已清空而后续同步失败，
+    // 由 syncClient 的失败提示覆盖，不在此处假设"应该为空"）。
+    _lastError = _peerReadErrorMessage;
     onChanged?.call();
   }
 
@@ -267,22 +274,26 @@ class LanStore {
   /// 客户端手动同步一次。
   Future<void> syncClient() async {
     if (_disposed || _clientBusy) return;
-    // **内存态为空时先回读 DB（r 修复）**：`_clientPeer` 是内存快照，store
-    // 新建后（App 重启/设置页未先调 reloadPeer/reloadPeer 静默失败）即使 DB
-    // 里已有 lanClient 对端也会误报"尚未配对"。
-    if (_clientPeer == null) {
-      await reloadPeer();
-      if (_disposed) return;
-    }
-    if (_clientPeer == null) {
-      _lastError = '尚未配对 LAN 主机';
-      onChanged?.call();
-      return;
-    }
+    // **置忙必须在首个 await 之前（重入保护）**：下面的 reloadPeer 是 await，
+    // 若在它之后才置忙，两次并发 syncClient（用户连点 / UI 与指令通道同时
+    // 触发）都会通过守卫 → 各自 reloadPeer → 各自 syncNow（重复传输 +
+    // LWW 冲突 + dataRevision 双 bump）。
     _clientBusy = true;
     _lastError = null;
     onChanged?.call();
     try {
+      // **内存态为空时先回读 DB（r 修复）**：`_clientPeer` 是内存快照，store
+      // 新建后（App 重启/设置页未先调 reloadPeer/reloadPeer 静默失败）即使 DB
+      // 里已有 lanClient 对端也会误报"尚未配对"。
+      if (_clientPeer == null) {
+        await reloadPeer();
+        if (_disposed) return;
+      }
+      if (_clientPeer == null) {
+        _lastError = '尚未配对 LAN 主机';
+        onChanged?.call();
+        return;
+      }
       final client = await _requireClient();
       if (_disposed) return;
       final result = await client.syncNow();

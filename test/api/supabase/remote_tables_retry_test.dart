@@ -321,6 +321,9 @@ void main() {
       // 丢失时该变体被误归入瞬时重试分支）。
       // **覆盖实现全部 13 个关键词**（原只覆盖 5 个）：删掉任一关键词的回归
       // 都会让对应变体落入瞬时重试分支，而这批断言能逐条检出。
+      // 注：'certificate has expired' / 'is expired' 归一化后是
+      // CERTIFICATE_HAS_EXPIRED / CERTIFICATE_IS_EXPIRED，都不含
+      // CERTIFICATE_EXPIRED——故另补一条 'certificate expired' 样本。
       for (final message in [
         'CERTIFICATE_VERIFY_FAILED', // Android/iOS 常见 OS 错误
         'bad certificate',
@@ -329,6 +332,7 @@ void main() {
         'certificate is not yet valid',
         'certificate has expired',
         'certificate is expired',
+        'certificate expired', // 归一化为 CERTIFICATE_EXPIRED
         'hostname mismatch',
         'the certificate was not trusted',
         'unable to verify the first certificate',

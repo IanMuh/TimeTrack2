@@ -285,8 +285,15 @@ class UndoStore {
   /// **为何需要**：undo 栈持有整个会话的恢复快照（可能含较大实体对象与
   /// applier 闭包），是本文件唯一没有容器级清理入口的服务。
   void dispose() {
-    _undoStack.clear();
-    _redoStack.clear();
+    // **恢复执行期不清栈（与 clear() 一致）**：_restore 返回后还会
+    // source.removeLast()，中途清空会抛 StateError，使 undo() 从"恒返回
+    // AppResult"退化为异常结束。
+    if (_executing) {
+      debugPrint('UndoStore: dispose 跳过恢复执行期的清栈');
+    } else {
+      _undoStack.clear();
+      _redoStack.clear();
+    }
     onChanged = null;
   }
 }

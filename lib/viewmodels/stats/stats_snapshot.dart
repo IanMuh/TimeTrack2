@@ -3,9 +3,20 @@
 /// 缓存/失效语义由 `statsProvider` + family 键取代。
 library;
 
-import 'package:flutter/foundation.dart' show listEquals;
-
 import 'stats_models.dart';
+
+/// 列表按元素顺序比较。
+///
+/// **本地实现而非 Flutter 的 listEquals**：本文件（与 stats_models.dart）声明
+/// "纯类型、零 Flutter 依赖"，且被 data 层 repository 引用——引入 foundation
+/// 会把 Flutter 依赖带进数据层，也会影响在纯 Dart 测试中复用这些类型。
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 /// 集合按元素比较（Set 的顺序不参与语义）。
 bool _setEquals<T>(Set<T> a, Set<T> b) =>
@@ -62,7 +73,7 @@ class StatsBarDay {
       other is StatsBarDay &&
           day == other.day &&
           total == other.total &&
-          listEquals(segments, other.segments);
+          _listEquals(segments, other.segments);
 
   @override
   int get hashCode =>
@@ -115,8 +126,8 @@ class StatsSnapshot {
           totalDuration == other.totalDuration &&
           containsRunningEntry == other.containsRunningEntry &&
           includeAuto == other.includeAuto &&
-          listEquals(rows, other.rows) &&
-          listEquals(barDays, other.barDays) &&
+          _listEquals(rows, other.rows) &&
+          _listEquals(barDays, other.barDays) &&
           _setEquals(selectedNodes, other.selectedNodes);
 
   @override

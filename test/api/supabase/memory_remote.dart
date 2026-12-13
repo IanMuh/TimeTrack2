@@ -91,7 +91,7 @@ class MemoryRemote implements RemoteTableGateway {
   ///
   /// **为何不直接引用生产常量**：mock 在测试层，按依赖方向不反向 import
   /// 生产实现（`supabase_remote_tables.dart` 会拖入 Supabase SDK）。漂移由
-  /// `remote_tables_retry_test.dart` 的一致性用例锁定（断言 mock 上限等于
+  /// `memory_remote_test.dart` 的一致性用例锁定（断言 mock 上限等于
   /// 生产常量）。
   static const _remoteMaxPageSizeMirror = 999;
 
@@ -257,6 +257,15 @@ class MemoryRemote implements RemoteTableGateway {
     if (idKey != expectedIdKey) {
       throw ArgumentError(
         'seedRemoteOnly: $table 的 idKey 必须为 $expectedIdKey（传入 $idKey）',
+      );
+    }
+    // **profile_settings 的行身份一致（r 修复）**：下面写 map 时 `'user_id': userId`
+    // 会覆盖 `{idKey: id}` 的同名键——若 id != userId，外层键是 id 而行内
+    // user_id 是 userId，按真网关 idKey 查询会"远端无此行"（仍是幽灵行）。
+    if (_isSettingsTable(table) && id != userId) {
+      throw ArgumentError(
+        'seedRemoteOnly: profile_settings 的行身份 id 必须等于 userId'
+        '（id=$id, userId=$userId）',
       );
     }
     tables.putIfAbsent(table, () => {})[id] = {

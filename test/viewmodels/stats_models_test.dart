@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/viewmodels/selection_tree.dart';
 import 'package:timetrack2/viewmodels/stats/stats_models.dart';
+import 'package:timetrack2/viewmodels/stats/stats_snapshot.dart';
 
 void main() {
   group('StatsEntrySlice', () {
@@ -269,6 +270,57 @@ void main() {
       expect(sum.label, '写代码');
       expect(sum.color, 0xff0000);
       expect(sum.activityId, 'a1');
+    });
+  });
+  group('StatsSnapshot 值语义（嵌套列表 / Set 顺序无关）', () {
+    StatsBarSegment seg(int minutes) => StatsBarSegment(
+          label: 'A',
+          color: 1,
+          duration: Duration(minutes: minutes),
+        );
+    StatsSnapshot snap({
+      Duration total = const Duration(minutes: 10),
+      List<StatsBarSegment>? segs,
+      Set<String>? selected,
+      bool running = false,
+    }) =>
+        StatsSnapshot(
+          start: DateTime(2026, 12, 1),
+          end: DateTime(2026, 12, 2),
+          rows: const [],
+          barDays: [
+            StatsBarDay(
+              day: DateTime(2026, 12, 1),
+              segments: segs ?? [seg(10)],
+              total: const Duration(minutes: 10),
+            ),
+          ],
+          totalDuration: total,
+          containsRunningEntry: running,
+          selectedNodes: selected ?? const {'a'},
+        );
+
+    test('全字段相同 → 相等且 hashCode 相等', () {
+      expect(snap(), snap());
+      expect(snap().hashCode, snap().hashCode);
+    });
+
+    test('totalDuration / running / 嵌套 segments 变化 → 不等', () {
+      final base = snap();
+      expect(base == snap(total: const Duration(minutes: 11)), isFalse);
+      expect(base == snap(running: true), isFalse);
+      expect(base == snap(segs: [seg(99)]), isFalse,
+          reason: '嵌套 segments 变化必须反映为快照不等');
+    });
+
+    test('selectedNodes 顺序无关、内容不同则不等', () {
+      expect(
+        snap(selected: const {'a', 'b'}) == snap(selected: const {'b', 'a'}),
+        isTrue,
+        reason: 'Set 语义：顺序不参与比较',
+      );
+      expect(snap(selected: const {'a', 'b'}) == snap(selected: const {'a'}),
+          isFalse);
     });
   });
 }

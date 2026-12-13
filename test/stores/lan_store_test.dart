@@ -103,4 +103,25 @@ void main() {
     await store.startHost();
     expect(await readDeviceId(), first, reason: '同一 LanStore 生命周期内稳定');
   });
+  test('syncClient：busy 复位且未配对时给出明确错误', () async {
+    // **局限说明**：本用例**无法**检出"置忙晚于首个 await"的重入回归——
+    // 无对端时首次 reloadPeer 完成后 `_clientPeer` 仍为 null，但第二次调用
+    // 进入时守卫检查发生在 Dart 单线程事件循环的同一次同步执行中，两次
+    // await 之间不会被真正交错（要构造该竞态需要注入可控延迟的 peerStore）。
+    // 该不变式当前由代码结构（置忙先于首个 await）+ 复审守护。
+    // 本用例只锁：正常路径 busy 复位、未配对有明确错误。
+    expect(store.clientBusy, isFalse);
+
+    // 不 await 第一次调用，立刻发起第二次。
+    final first = store.syncClient();
+    final second = store.syncClient();
+    await Future.wait([first, second]);
+
+    // 无论并发多少次，最终 busy 必须复位（不残留）。
+    expect(store.clientBusy, isFalse,
+        reason: '同步结束后 busy 必须复位');
+    // 未配对时应有明确错误（而不是静默）。
+    expect(store.lastError, isNotNull,
+        reason: '未配对时 syncClient 应给出错误提示');
+  });
 }

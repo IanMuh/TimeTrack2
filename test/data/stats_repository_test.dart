@@ -90,7 +90,7 @@ void main() {
     setUp(() => h = TestHarness());
     tearDown(() => h.close());
 
-    test('按起点与区间求交统计（跨边界条目裁剪后计入）', () async {
+    test('按起点过滤：范围内起点的条目计入，范围外排除', () async {
       final a = await seedActivity(h, name: 'A');
       await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(10, 30));
       await seedEntry(h, activityId: a.id, startAt: _t(10, 30), endAt: _t(11));
