@@ -433,10 +433,13 @@ void main() {
       tree.onNone();
       await tester.pumpAndSettle();
 
-      expect(find.text('未选择任何分类或事项'), findsOneWidget);
-      expect(find.text('每日分布'), findsNothing);
-      // 点「全选」恢复。
-      await tester.tap(find.widgetWithText(FilledButton, '全选'));
+      // 清空勾选后卡片不进空态：柱图/环图/每日明细照常在位，只是全为 0。
+      expect(find.text('未选择任何分类或事项'), findsNothing);
+      expect(find.text('每日分布'), findsOneWidget);
+      expect(find.text('占比分布'), findsOneWidget);
+      expect(find.text('每日明细'), findsOneWidget);
+      // 点树卡上的「全选」恢复（空态主按钮已移除，恢复入口只剩树卡按钮）。
+      await tester.tap(find.widgetWithText(TextButton, '全选'));
       await tester.pumpAndSettle();
       expect(find.text('每日分布'), findsOneWidget);
       store.dispose();

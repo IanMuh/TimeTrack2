@@ -476,12 +476,6 @@ abstract class AppLocalizations {
   /// **'后一天'**
   String get nextDay;
 
-  /// No description provided for @emptyDayEntries.
-  ///
-  /// In zh, this message translates to:
-  /// **'今日暂无记录'**
-  String get emptyDayEntries;
-
   /// No description provided for @emptyRangeEntries.
   ///
   /// In zh, this message translates to:
@@ -2102,12 +2096,6 @@ abstract class AppLocalizations {
   /// **'分类与事项'**
   String get todaySelectionTitle;
 
-  /// No description provided for @todaySelectedNone.
-  ///
-  /// In zh, this message translates to:
-  /// **'未选择任何分类或事项'**
-  String get todaySelectedNone;
-
   /// No description provided for @todayRemove.
   ///
   /// In zh, this message translates to:
@@ -2155,18 +2143,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'回到今天'**
   String get todayBackToToday;
-
-  /// No description provided for @todayStartRecording.
-  ///
-  /// In zh, this message translates to:
-  /// **'开始记录吧'**
-  String get todayStartRecording;
-
-  /// No description provided for @todayEmptyDay.
-  ///
-  /// In zh, this message translates to:
-  /// **'该日暂无记录'**
-  String get todayEmptyDay;
 
   /// No description provided for @todayCreateCategory.
   ///
@@ -2780,30 +2756,6 @@ abstract class AppLocalizations {
   /// **'分钟'**
   String get unitMinute;
 
-  /// No description provided for @stSelectionEmpty.
-  ///
-  /// In zh, this message translates to:
-  /// **'未选择任何分类或事项'**
-  String get stSelectionEmpty;
-
-  /// No description provided for @stSelectionEmptyHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'勾选要纳入统计的分类或事项'**
-  String get stSelectionEmptyHint;
-
-  /// No description provided for @stSelectionNoData.
-  ///
-  /// In zh, this message translates to:
-  /// **'所选分类或事项在此范围内没有记录'**
-  String get stSelectionNoData;
-
-  /// No description provided for @stSelectionNoDataHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'换个范围，或勾选其它分类与事项'**
-  String get stSelectionNoDataHint;
-
   /// No description provided for @stUnknownActivity.
   ///
   /// In zh, this message translates to:
@@ -2887,18 +2839,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'暂不'**
   String get stAiNotNow;
-
-  /// No description provided for @stEmpty.
-  ///
-  /// In zh, this message translates to:
-  /// **'开始记录吧'**
-  String get stEmpty;
-
-  /// No description provided for @stEmptyHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'记录几天后，这里会呈现你的时间去向'**
-  String get stEmptyHint;
 
   /// No description provided for @stPickStart.
   ///

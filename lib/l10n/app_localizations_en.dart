@@ -216,9 +216,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nextDay => 'Next day';
 
   @override
-  String get emptyDayEntries => 'No entries today';
-
-  @override
   String get emptyRangeEntries => 'No entries in this range';
 
   @override
@@ -1073,9 +1070,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get todaySelectionTitle => 'Categories & activities';
 
   @override
-  String get todaySelectedNone => 'No categories or activities selected';
-
-  @override
   String get todayRemove => 'Remove';
 
   @override
@@ -1100,12 +1094,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get todayBackToToday => 'Back to today';
-
-  @override
-  String get todayStartRecording => 'Start recording';
-
-  @override
-  String get todayEmptyDay => 'No records on this day';
 
   @override
   String get todayCreateCategory => 'New category';
@@ -1429,21 +1417,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unitMinute => 'm';
 
   @override
-  String get stSelectionEmpty => 'Nothing selected';
-
-  @override
-  String get stSelectionEmptyHint =>
-      'Check categories or activities to include them';
-
-  @override
-  String get stSelectionNoData =>
-      'Nothing recorded for the selected items in this range';
-
-  @override
-  String get stSelectionNoDataHint =>
-      'Try another range, or check other categories and activities';
-
-  @override
   String get stUnknownActivity => 'Unknown activity';
 
   @override
@@ -1486,13 +1459,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get stAiNotNow => 'Not now';
-
-  @override
-  String get stEmpty => 'Start recording';
-
-  @override
-  String get stEmptyHint =>
-      'After a few days of tracking, your time breakdown appears here';
 
   @override
   String get stPickStart => 'Pick start date';

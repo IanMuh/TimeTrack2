@@ -214,9 +214,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get nextDay => '后一天';
 
   @override
-  String get emptyDayEntries => '今日暂无记录';
-
-  @override
   String get emptyRangeEntries => '该时段暂无记录';
 
   @override
@@ -1055,9 +1052,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todaySelectionTitle => '分类与事项';
 
   @override
-  String get todaySelectedNone => '未选择任何分类或事项';
-
-  @override
   String get todayRemove => '移除';
 
   @override
@@ -1082,12 +1076,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get todayBackToToday => '回到今天';
-
-  @override
-  String get todayStartRecording => '开始记录吧';
-
-  @override
-  String get todayEmptyDay => '该日暂无记录';
 
   @override
   String get todayCreateCategory => '新建分类';
@@ -1407,18 +1395,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unitMinute => '分钟';
 
   @override
-  String get stSelectionEmpty => '未选择任何分类或事项';
-
-  @override
-  String get stSelectionEmptyHint => '勾选要纳入统计的分类或事项';
-
-  @override
-  String get stSelectionNoData => '所选分类或事项在此范围内没有记录';
-
-  @override
-  String get stSelectionNoDataHint => '换个范围，或勾选其它分类与事项';
-
-  @override
   String get stUnknownActivity => '未知事项';
 
   @override
@@ -1459,12 +1435,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stAiNotNow => '暂不';
-
-  @override
-  String get stEmpty => '开始记录吧';
-
-  @override
-  String get stEmptyHint => '记录几天后，这里会呈现你的时间去向';
 
   @override
   String get stPickStart => '选择开始日期';

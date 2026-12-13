@@ -179,7 +179,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
     if (async.hasError && !async.hasValue) {
       return ErrorStateView(
-        message: l10n.stEmpty,
+        // 错误态用加载失败文案（此前误用「开始记录吧」——那是空态引导语，
+        // 出现在重试卡上会让人以为是数据为空而不是加载失败）。
+        message: l10n.timerLoadFailed,
         onRetry: () => ref.invalidate(statsProvider(query)),
       );
     }
@@ -262,47 +264,22 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   /// 右侧滚动内容。
   ///
-  /// 四态区分（顺序要紧）：
-  /// 0. 树/快照还没算出 → loading（不能先闪「开始记录吧」）；
-  /// 1. 范围里**根本没记录**（选择树为空）→ 引导开始记录；
-  /// 2. 范围里有记录但**一个节点都没勾选** → 提示去勾选（配「全选」）；
-  /// 3. 勾了但选中集内无耗时 → 另一种文案（用户确实选过了）。
+  /// 两态：
+  /// 0. 树/快照还没算出 → loading（不能先闪一张全 0 的图表）；
+  /// 1. 其余一律走 [mainArea]——范围里没有记录、或一个节点都没勾选时也
+  ///    照常渲染图表卡与每日明细（数字为 0、环为空环、柱高为 0），
+  ///    页面骨架与有数据时完全一致。
   Widget _buildScrollBody(
     StatsSnapshot? snapshot,
     List<SelectionNode> tree,
     ColorScheme scheme, {
     required bool treeLoading,
   }) {
-    final hasAnyNode = tree.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.only(bottom: 40),
       children: [
         if (treeLoading || snapshot == null)
           const LoadingStateView()
-        else if (!hasAnyNode)
-          EmptyStateView(
-            icon: Icons.pie_chart_outline,
-            title: l10n.stEmpty,
-            message: l10n.stEmptyHint,
-            actionLabel: l10n.todayStartRecording,
-            onAction: () => context.go('/timer'),
-          )
-        else if (snapshot.selectedNodes.isEmpty)
-          EmptyStateView(
-            icon: Icons.filter_alt_off_outlined,
-            title: l10n.stSelectionEmpty,
-            message: l10n.stSelectionEmptyHint,
-            actionLabel: l10n.stFilterAll,
-            onAction: () => setState(() => _selection = null),
-          )
-        else if (snapshot.rows.isEmpty)
-          EmptyStateView(
-            icon: Icons.filter_alt_off_outlined,
-            title: l10n.stSelectionNoData,
-            message: l10n.stSelectionNoDataHint,
-            actionLabel: l10n.stFilterAll,
-            onAction: () => setState(() => _selection = null),
-          )
         else
           _buildMainArea(snapshot, scheme),
       ],

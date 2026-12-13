@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
@@ -405,27 +404,6 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       onPick: _pickDate,
       onToday: _backToToday,
     );
-
-    if (entries.isEmpty) {
-      return PageFrame(
-        maxWidth: AppContentWidth.today,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            header,
-            Expanded(
-              child: EmptyStateView(
-                icon: Icons.event_available_outlined,
-                title: isToday ? l10n.emptyDayEntries : l10n.todayEmptyDay,
-                message: l10n.startRecordingHint,
-                actionLabel: isToday ? l10n.todayStartRecording : null,
-                onAction: isToday ? () => context.go('/timer') : null,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
 
     final unassignedId = ref.watch(unassignedActivityIdProvider).value;
     final tree = _buildTree(entries, now);
@@ -1086,23 +1064,15 @@ class _SliceArea extends StatelessWidget {
           child: _Card(
             title: l10n.todayShareChart,
             fillHeight: side,
-            child: slices.isEmpty
-                ? Center(
-                    child: Text(
-                      l10n.todaySelectedNone,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: SharePieChart(
-                      slices: slices,
-                      hourUnit: l10n.unitHour,
-                      minuteUnit: l10n.unitMinute,
-                    ),
-                  ),
+            // 空数据也进同一个环：SharePieChart 无切片时画空环占位，
+            // 卡片骨架、环位置与有数据时一致（不再退化成一句提示）。
+            child: Center(
+              child: SharePieChart(
+                slices: slices,
+                hourUnit: l10n.unitHour,
+                minuteUnit: l10n.unitMinute,
+              ),
+            ),
           ),
         );
         if (!side) {
@@ -1112,26 +1082,12 @@ class _SliceArea extends StatelessWidget {
               const SizedBox(height: AppSpacing.lg),
               _Card(
                 title: l10n.todayShareChart,
-                child: slices.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 40),
-                        child: Center(
-                          child: Text(
-                            l10n.todaySelectedNone,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      )
-                    : SharePieChart(
-                        slices: slices,
-                        hourUnit: l10n.unitHour,
-                        minuteUnit: l10n.unitMinute,
-                      ),
+                // 空数据同宽档：空环占位，保持卡片骨架一致。
+                child: SharePieChart(
+                  slices: slices,
+                  hourUnit: l10n.unitHour,
+                  minuteUnit: l10n.unitMinute,
+                ),
               ),
             ],
           );
@@ -1299,46 +1255,37 @@ class _TimelinePreview extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                if (entryCount > 0)
-                  Text(
-                    l10n.todayPreviewCount(entryCount),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurfaceVariant,
-                    ),
+                // 条数恒显示（0 条也写出来）：空日与有记录时是同一张卡，
+                // 只是列表为空，不再换成整块空态提示。
+                Text(
+                  l10n.todayPreviewCount(entryCount),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
                   ),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 4),
-          if (entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 6),
-              child: Text(
-                l10n.todaySelectedNone,
-                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-              ),
-            )
-          else
-            // 与左侧主区同高的滚动区：宽档时父级给出确定高度，列表填满并
-            // 可滚动；中档/窄档高度不受限时按内容铺开（不滚动）。
-            Flexible(
-              child: LayoutBuilder(
-                builder: (context, c) {
-                  final list = ListView.builder(
-                    padding: const EdgeInsets.only(right: 6, bottom: 4),
-                    shrinkWrap: !c.hasBoundedHeight,
-                    physics: c.hasBoundedHeight
-                        ? const ClampingScrollPhysics()
-                        : const NeverScrollableScrollPhysics(),
-                    itemCount: entries.length,
-                    itemBuilder: (context, i) =>
-                        _PreviewRow(entry: entries[i], use24: use24),
-                  );
-                  return list;
-                },
-              ),
+          // 与左侧主区同高的滚动区：宽档时父级给出确定高度，列表填满并
+          // 可滚动；中档/窄档高度不受限时按内容铺开（不滚动）。
+          Flexible(
+            child: LayoutBuilder(
+              builder: (context, c) {
+                return ListView.builder(
+                  padding: const EdgeInsets.only(right: 6, bottom: 4),
+                  shrinkWrap: !c.hasBoundedHeight,
+                  physics: c.hasBoundedHeight
+                      ? const ClampingScrollPhysics()
+                      : const NeverScrollableScrollPhysics(),
+                  itemCount: entries.length,
+                  itemBuilder: (context, i) =>
+                      _PreviewRow(entry: entries[i], use24: use24),
+                );
+              },
             ),
+          ),
         ],
       ),
     );

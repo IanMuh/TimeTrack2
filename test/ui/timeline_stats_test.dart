@@ -146,11 +146,15 @@ void main() {
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
-    // 步进到明天 → 空态 + 未来横幅。
+    // 步进到明天：未来横幅 + 有记录时的同一套骨架（汇总带 + 24h 概览条），
+    // 不换成整块空态。
     await tester.tap(find.byIcon(Icons.chevron_right_rounded).first);
     await tester.pumpAndSettle();
-    expect(find.text('该日暂无记录'), findsOneWidget);
     expect(find.textContaining('未来日期暂无记录'), findsOneWidget);
+    expect(find.text('总时长'), findsOneWidget);
+    expect(find.byType(TlOverviewStrip), findsOneWidget);
+    expect(find.byType(TlTimelineRow), findsNothing);
+    expect(find.text('该日暂无记录'), findsNothing);
     // 切日志视图：dispatch 已产生操作日志（switch/stop/add…）。
     await tester.tap(find.text('日志'));
     await tester.pumpAndSettle();
@@ -527,7 +531,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('统计：造数后渲染行与图表卡；昨天空态；AI 引导不报错', (tester) async {
+  testWidgets('统计：造数后渲染行与图表卡；空范围仍是同一套卡片；AI 引导不报错', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _addToday(store, '13:00', '15:30');
@@ -550,10 +554,14 @@ void main() {
     // 造数只落在今天；默认「近 7 天」含今天，因此有数据。
     expect(find.text('近 7 天'), findsOneWidget);
     expect(find.text('开始记录吧'), findsNothing);
-    // 步进 ← 一次 → 切到自定义的上一段窗口（不含今天）→ 空态引导。
+    // 步进 ← 一次 → 切到自定义的上一段窗口（不含今天）：范围里没有记录，
+    // 但页面不换成空态，图表卡/每日明细照常渲染（数字为 0）。
     await tester.tap(find.byIcon(Icons.chevron_left_rounded).last);
     await tester.pumpAndSettle();
-    expect(find.text('开始记录吧'), findsNWidgets(2)); // 空态标题 + 主按钮
+    expect(find.text('开始记录吧'), findsNothing);
+    expect(find.text('每日分布'), findsOneWidget);
+    expect(find.text('占比分布'), findsOneWidget);
+    expect(find.text('每日明细'), findsOneWidget);
     store.dispose();
   });
 

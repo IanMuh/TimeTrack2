@@ -479,9 +479,10 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                   title: l10n.tlFutureBanner,
                 ),
               ],
-              if (_viewEntries && _entries.isNotEmpty) ...[
+              if (_viewEntries) ...[
                 const SizedBox(height: 12),
                 // 24h 概览条：一天形状的全局导航（多日跨度下无单日坐标，隐藏）。
+                // 空日照画（只有底色与现在线）——与有记录时同一条、同位置。
                 if (_spanIndex == 0)
                   TlOverviewStrip(
                     entries: _entries,
@@ -500,18 +501,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
             sliver: _buildLogsSliver(),
           )
-        else if (_entries.isEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
-            sliver: SliverToBoxAdapter(
-              child: EmptyStateView(
-                icon: Icons.view_timeline_outlined,
-                title: l10n.todayEmptyDay,
-                message: l10n.startRecordingHint,
-              ),
-            ),
-          )
         else
+          // 无记录不再换成整块空态：条目区照常铺开（行数为 0），页头汇总、
+          // 24h 概览条与时间轴骨架都与有记录时同一套结构。
           ..._buildEntrySlivers(metrics: metrics, now: now),
         const SliverToBoxAdapter(child: SizedBox(height: 40)),
       ],
@@ -670,9 +662,13 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       final d = DateTime(e.startAt.year, e.startAt.month, e.startAt.day);
       byDay.putIfAbsent(d, () => []).add(e);
     }
-    final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
     // 默认只展开锚点日：切到"本周"不会一次铺开几百行。
     final anchorDay = DateTime(_anchor.year, _anchor.month, _anchor.day);
+    // 范围内一条记录都没有时，仍保留锚点日的组头（0 条、可折叠）——
+    // 空跨度的骨架与有记录时一致，不退化成整块空态。
+    final days = byDay.isEmpty
+        ? [anchorDay]
+        : (byDay.keys.toList()..sort((a, b) => b.compareTo(a)));
     for (final day in days) {
       final isAnchor = day == anchorDay;
       final collapsed = isAnchor
@@ -688,7 +684,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           ),
           sliver: TlTimelineSection(
             day: day,
-            entries: byDay[day]!,
+            entries: byDay[day] ?? const [],
             now: now,
             unassignedActivityId: _unassignedId,
             metrics: metrics,
