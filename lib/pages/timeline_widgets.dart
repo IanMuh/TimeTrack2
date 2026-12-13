@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../utils/date_time_ext.dart' show formatDurationCompact;
 import '../utils/time_format.dart';
 import '../utils/day_metrics.dart' show formatEntryDuration, formatHm;
+import '../utils/uncovered_time.dart';
 import '../viewmodels/time_entry.dart';
 
 /// 时间线页子件（对照 design/timeline.html，紧凑重排版）。
@@ -972,8 +973,24 @@ class TlOverviewStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final totalMin = 24 * 60.0;
     final isToday = DateTime(now.year, now.month, now.day) == dayStart;
+    // 已过去的时间终点：未来时段还没发生，不能画成"无事项"（否则今天
+    // 一眼看去下午全是灰块）。历史日为整天。
+    final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
+    final elapsedEnd = now.isBefore(dayStart)
+        ? dayStart
+        : (now.isBefore(dayEnd) ? now : dayEnd);
+    // 「无事项」块色（与时间轴行/饼图/柱图同源）。
+    //
+    // 条底色是 surfaceContainerHighest 40%，与 uncoveredTimeColor 本身都
+    // 是浅灰——直接叠上去几乎看不出差别（实机截图核对后确认）。故向
+    // 中性深灰偏移一档：浅色主题落在 #b9b9c0 附近、深色主题用 #52525b。
+    final uncovered = Color(AppConstants.uncoveredTimeColor);
+    final uncoveredFill = dark
+        ? Color.lerp(uncovered, const Color(0xff3f3f46), 0.45)!
+        : Color.lerp(uncovered, const Color(0xff71717a), 0.35)!;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -982,6 +999,15 @@ class TlOverviewStrip extends StatelessWidget {
           final m = t.difference(dayStart).inMinutes.clamp(0, 24 * 60);
           return m / totalMin * width;
         }
+
+        // 未覆盖区间（条内按分钟坐标换算成色块）。阈值与时间轴行一致：
+        // 更短的接缝不画，避免相邻条目之间出现一条条灰缝。
+        final gaps = uncoveredIntervals(
+          [for (final e in entries) (e.startAt, e.endAt ?? now)],
+          windowStart: dayStart,
+          windowEnd: dayEnd,
+          effectiveEnd: elapsedEnd,
+        );
 
         return SizedBox(
           height: kTlStripHeight,
@@ -997,6 +1023,23 @@ class TlOverviewStrip extends StatelessWidget {
                   ),
                 ),
               ),
+              // 「无事项」块画在条目色块**之下**：条目块不透明且覆盖其上，
+              // 两者不会互相遮挡；只在真正没有记录的时间段露出灰块。
+              for (final gap in gaps)
+                if (gap.to.difference(gap.from).inMinutes >=
+                    kTlIdleThresholdMinutes)
+                  Positioned(
+                    left: dxOf(gap.from),
+                    top: 3,
+                    width: (dxOf(gap.to) - dxOf(gap.from)).clamp(2.0, width),
+                    height: kTlStripHeight - 6,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: uncoveredFill,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
               for (final e in entries)
                 () {
                   final left = dxOf(e.startAt);
