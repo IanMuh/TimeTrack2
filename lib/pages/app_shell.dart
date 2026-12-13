@@ -489,9 +489,10 @@ class _AppShellState extends ConsumerState<AppShell>
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-  /// 时长格式化（负值归零）：本类所有时长展示（计时条 + 提醒横幅）都经
-  /// 此处——设备时钟回拨/注入时钟回退时 difference 为负，会渲染出 `-1:30`
-  /// 之类畸形文案。归零下沉到本出口，两处口径统一。
+  /// 时长格式化（负值归零）：本方法服务于**提醒横幅与提醒对话框**。
+  /// 计时条由 `GlobalTimerBar._formatElapsed` 单独钳零——**两处各自归零，
+  /// 修改其一时勿删另一处**。设备时钟回拨/注入时钟回退时 difference 为负，
+  /// 否则会渲染出 `-1:30` 之类畸形文案。
   String _formatElapsed(Duration d) {
     final safe = d.isNegative ? Duration.zero : d;
     final h = safe.inHours;

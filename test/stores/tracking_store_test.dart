@@ -145,9 +145,11 @@ void main() {
           reason: '段通配分支同样须忽略大小写');
 
       // 后缀不匹配：仍不应命中（大小写归一不得放宽段通配语义）。
+      // **必须用 isAuto: true**：手动切换会置 manualSessionHold，poll 开头
+      // 的闸门会直接 return，断言退化为空转（无法验证匹配器）。
       final b = (await h.activities.createActivity(name: 'B', color: 0))
           .requireValue();
-      await h.timer.switchToActivity(b.id);
+      await h.timer.switchToActivity(b.id, isAuto: true);
       h.detector.processName = 'Code-not-exe.txt';
       await h.tracking.poll();
       expect((await h.entries.runningEntry())?.activityId, b.id,
