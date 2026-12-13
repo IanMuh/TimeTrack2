@@ -176,6 +176,10 @@ class _ToastHostState extends State<_ToastHost>
 
     return Positioned(
       left: AppLayout.toastLeftInset,
+      // **同时约束 right（r 修复）**：原实现只给 left/bottom，宽度由子树
+      // maxWidth: 420 决定——窗口窄于 16+420（手机窄屏/分屏小窗）时提示会
+      // 超出视口右侧被裁掉，右侧动作按钮可能点不到。
+      right: AppLayout.toastLeftInset,
       bottom: bottomInset,
       child: FadeTransition(
         opacity: _fade,

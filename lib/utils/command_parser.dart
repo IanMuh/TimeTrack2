@@ -280,7 +280,7 @@ List<String>? _tokenize(String input) {
       inQuotes = true;
       buffer.write(char);
       hasToken = true;
-    } else if (char == ' ' || char == '\t' || char == '\n' || char == '\r') {
+    } else if (_isWhitespace(char)) {
       flush();
     } else {
       buffer.write(char);
@@ -293,3 +293,11 @@ List<String>? _tokenize(String input) {
   flush();
   return tokens;
 }
+
+/// 统一空白判定：ASCII 空白 + Unicode 空白（全角空格 U+3000、NBSP U+00A0 等）。
+///
+/// **口径统一（r 修复）**：原分词器只认 4 个 ASCII 空白字符，而本文件与
+/// `CommandDefinition` 的校验正则用 `\s`（ECMAScript 语义下含全角空格/NBSP）。
+/// 中文 IME 下容易打出全角空格，`switch　学习` 会被当成单个 token →
+/// "未知指令：switch　学习"，既无法命中指令也难以定位原因。
+bool _isWhitespace(String char) => char.trim().isEmpty;

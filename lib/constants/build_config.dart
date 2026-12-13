@@ -32,8 +32,11 @@ class AppBuildConfig {
   ///
   /// 未配置时应用完全离线运行（老项目语义）；由后端工厂决定用
   /// NoopSyncBackend（api/supabase/sync_backend.dart）。
+  ///
+  /// **trim 后判空（r 修复）**：CI 中变量未赋值但被传入 `" "` 时，原实现
+  /// 会判定"已配置"并走到后端工厂的 URL 校验分支才降级，产生误导性警告。
   static bool isSupabaseConfigured() =>
-      supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
+      supabaseUrl.trim().isNotEmpty && supabaseAnonKey.trim().isNotEmpty;
 
   /// 解析布尔字符串（纯函数，可独立单测）。
   ///

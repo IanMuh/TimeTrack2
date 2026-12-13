@@ -16,7 +16,11 @@ class PageFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (maxWidth.isInfinite) return child;
-    return Center(
+    // **用 topCenter 而非 Center（r 修复）**：Center 会同时做垂直居中，
+    // 与"水平居中"的语义不符——父级高度有界且 child 不撑满高度时，内容会
+    // 被垂直居中而非顶部对齐，页面表现随父容器类型变化。高度无界时两者等价。
+    return Align(
+      alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: child,
