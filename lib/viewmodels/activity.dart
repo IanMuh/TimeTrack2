@@ -100,11 +100,16 @@ class Activity {
 
   static Activity fromMap(Map<String, Object?> map) {
     final id = map['id'];
-    if (id is! String || id.isEmpty) {
+    // **trim 口径与构造器统一（r 修复）**：构造器已拒绝纯空白 id，但这里若
+    // 仍用 `isEmpty`，外部数据 `id: '   '` 会绕过 FormatException 改抛
+    // ArgumentError——调用方（lan_sync_server 只捕 FormatException）会把
+    // "包体非法 400" 退化成 500。返回归一化（trimmed）id，避免 `' a1 '` 与
+    // `'a1'` 成为两个不同主键。
+    if (id is! String || id.trim().isEmpty) {
       throw const FormatException('Activity.fromMap: id 缺失或非法');
     }
     return Activity(
-      id: id,
+      id: id.trim(),
       userId: readNullableString(map['user_id']),
       name: readString(map['name']),
       color: readInt(map['color'], fallback: defaultColor),

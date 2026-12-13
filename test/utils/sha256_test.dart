@@ -216,5 +216,54 @@ void main() {
         reason: '首块前出错向上传播',
       );
     });
+
+    test('Sha256Sink：digest() 之后 add 抛可诊断的 StateError', () {
+      final sink = Sha256Sink()..add([1, 2, 3]);
+      sink.digest();
+      expect(
+        () => sink.add([4]),
+        throwsA(isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('哈希已关闭'),
+        )),
+        reason: '调用顺序出错时须给出可定位错误，而非底层无上下文异常',
+      );
+    });
+  });
+
+  group('sha256File 进度钳制', () {
+    test('读取过程中文件变长：进度不超过首次快照 total', () async {
+      final dir = await Directory.systemTemp.createTemp('sha256_progress');
+      try {
+        final file = File('${dir.path}/data.bin')
+          ..writeAsBytesSync(List<int>.filled(100 * 1024, 7));
+        final progress = <MapEntry<int, int>>[];
+        var appended = false;
+        await sha256File(file.path, onProgress: (read, total) {
+          progress.add(MapEntry(read, total));
+          // 回调在读取循环内同步执行：此时追加数据可稳定制造
+          // 「bytesRead 超过读取前 total 快照」的失真场景。
+          if (!appended && read > 0) {
+            appended = true;
+            file.writeAsBytesSync(
+              List<int>.filled(50 * 1024, 9),
+              mode: FileMode.append,
+            );
+          }
+        });
+        final total = progress.first.value;
+        for (final p in progress) {
+          expect(p.key, lessThanOrEqualTo(total),
+              reason: '进度不得超过首次快照的 total（否则 UI 会显示 >100%）');
+        }
+      } finally {
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // 临时目录清理失败忽略。
+        }
+      }
+    });
   });
 }

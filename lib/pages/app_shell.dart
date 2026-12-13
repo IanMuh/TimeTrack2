@@ -370,22 +370,17 @@ class _AppShellState extends ConsumerState<AppShell>
     final active = ref.read(reminderStoreProvider).active;
     if (active == null || active.method != ReminderMethod.dialog) return;
     if (_shownReminderDialogId == active.id) return;
-    // **"已展示"标记在确实展示之后才写（r 修复）**：原实现先写标记再
-    // postFrame 展示——若 _showReminderDialog 对未知子类型静默返回（未来
-    // 新增类型/分支拼写不一致），该提醒既不会展示、也不会再重试。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // **"已展示"标记由 _showReminderDialog 的返回值决定（r 修复）**：
+    // 类型分派收敛到展示方法的唯一一处（原 _reminderDialogHandled 与
+    // _showReminderDialog 内部是两份并行真值源，新增子类型时易反向漂移）。
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      _showReminderDialog(active);
-      if (_reminderDialogHandled(active)) {
+      final shown = await _showReminderDialog(active);
+      if (shown && mounted) {
         _shownReminderDialogId = active.id;
       }
     });
   }
-
-  /// 该提醒类型是否已被 _showReminderDialog 处理（已知子类型）。
-  /// 未知类型返回 false，使调用方不写"已展示"标记，留待后续重试。
-  static bool _reminderDialogHandled(ReminderRequest request) =>
-      request is OngoingReminder || request is QuickStartReminder;
 
   void _onUpdateChanged() {
     if (!mounted) return;
@@ -520,8 +515,10 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   /// §5.2 场景 1/快速提醒：对话框载体（按请求类型装配按钮组）。
-  Future<void> _showReminderDialog(ReminderRequest request) async {
-    if (!mounted) return;
+  /// 展示提醒对话框。返回是否真的展示（未知子类型返回 false，调用方
+  /// 据此不写"已展示"标记）。
+  Future<bool> _showReminderDialog(ReminderRequest request) async {
+    if (!mounted) return false;
     final store = ref.read(reminderStoreProvider);
     if (request is OngoingReminder) {
       await showDialog<void>(
@@ -603,7 +600,7 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         },
       );
-      return;
+      return true;
     }
     if (request is QuickStartReminder) {
       await showDialog<void>(
@@ -657,7 +654,11 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         },
       );
+      return true;
     }
+    // 未知提醒子类型：不展示，返回 false 让调用方不写"已展示"标记。
+    debugPrint('AppShell: 未处理的提醒类型 ${request.runtimeType}，跳过展示');
+    return false;
   }
 
   /// §5.2 场景 4：更新可用 Snackbar（查看 → 设置页；忽略 → 持久化忽略）。

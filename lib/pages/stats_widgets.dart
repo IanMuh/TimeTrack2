@@ -330,12 +330,19 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
         nextPos != null &&
         (nextPos - (_hoverPos ?? Offset.zero)).distanceSquared > 1;
     if (next != _hovered || moved) {
+      final previous = _hovered;
       setState(() {
         _hovered = next;
-        // **nextPos 为空时保留上次位置（r 修复）**：置 null 会让标签退回
-        // 居中，而下一帧微小移动又被 moved 判定触发 setState → 标签在
-        // "指针位置 ↔ 居中"之间跳动。
-        _hoverPos = next == null ? null : (nextPos ?? _hoverPos);
+        // **仅在同一段内复用旧位置（r 修复）**：`nextPos` 为空时若直接置 null
+        // 会让标签退回居中并抖动；但若命中的段**变了**，复用旧坐标会把标签
+        // 停在上一段位置（比居中更误导）。故：段未变才沿用旧位置。
+        if (next == null) {
+          _hoverPos = null;
+        } else if (nextPos != null) {
+          _hoverPos = nextPos;
+        } else if (next != previous) {
+          _hoverPos = null; // 跨段且无新坐标：居中
+        }
       });
     }
   }
@@ -457,7 +464,9 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
       cursor = next;
     }
     return BarChartRodData(
-      toY: cursor,
+      // **toY 同步夹取（r 修复）**：只夹 rodStackItems 时，rod 本体仍按未夹取
+      // 的 cursor 绘制到 maxY 之外（顶部圆角落到绘图区外）。与栈项口径一致。
+      toY: cursor > _dayMinutes ? _dayMinutes : cursor,
       width: width,
       borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
       // rodStackItems 会在 rod 底色上逐段裁剪绘制；底色取末段色，

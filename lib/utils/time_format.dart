@@ -14,14 +14,18 @@ library;
 String formatClock(int hour, int minute, {required bool use24}) {
   // **范围守卫（r 修复）**：本函数是跨页统一出口，越界入参会静默产出
   // `24:00`、`09:60` 甚至 12 小时制下 `12:00 AM`(hour=24) 这类错误文本。
+  // debug 期 assert 暴露调用方错误；release 下 assert 被剥离，故同时做
+  // 运行期 clamp，保证生产环境也不会产出非法文本。
   assert(hour >= 0 && hour <= 23, 'hour 必须在 0..23（传入 $hour）');
   assert(minute >= 0 && minute <= 59, 'minute 必须在 0..59（传入 $minute）');
-  final mm = minute.toString().padLeft(2, '0');
+  final h = hour.clamp(0, 23);
+  final m = minute.clamp(0, 59);
+  final mm = m.toString().padLeft(2, '0');
   if (use24) {
-    return '${hour.toString().padLeft(2, '0')}:$mm';
+    return '${h.toString().padLeft(2, '0')}:$mm';
   }
-  final suffix = hour < 12 ? 'AM' : 'PM';
-  final h12 = hour % 12 == 0 ? 12 : hour % 12;
+  final suffix = h < 12 ? 'AM' : 'PM';
+  final h12 = h % 12 == 0 ? 12 : h % 12;
   return '${h12.toString().padLeft(2, '0')}:$mm $suffix';
 }
 
