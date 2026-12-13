@@ -145,8 +145,8 @@ void main() {
 
       Navigator.of(tester.element(find.text('全选'))).pop();
       await tester.pumpAndSettle();
-      // 两个根节点（工作 / 未分配）默认全选，取消一个 → 已选 1。
-      expect(find.text('已选 1'), findsOneWidget);
+      // 三个根节点（工作 / 未分配 / 无事项）默认全选，取消一个 → 已选 2。
+      expect(find.text('已选 2'), findsOneWidget);
       expect(find.widgetWithText(OutlinedButton, '分类与事项'), findsNothing);
       store.dispose();
     });
@@ -222,10 +222,45 @@ void main() {
         hasLength(7),
         reason: '本周应铺满 7 天，未来日期也要有空白柱',
       );
-      // 至少有一根 0 高度柱（今天之后的日子，除非最后一天）。
-      final zeroBars =
-          chart.data.barGroups.where((g) => g.barRods.first.toY == 0).length;
-      expect(zeroBars, greaterThan(0), reason: '未来日期应是空柱');
+      store.dispose();
+    });
+
+    testWidgets('本月：未来日期不补「无事项」，已过去的空日补满', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      await tester.tap(find.text('本月'));
+      await tester.pumpAndSettle();
+
+      final chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final today = DateTime(
+        _harnessNow.year,
+        _harnessNow.month,
+        _harnessNow.day,
+      );
+      // 灰色「无事项」段颜色（AppConstants.uncoveredTimeColor）。
+      const uncoveredColor = 0xffd4d4d8;
+      var pastUncovered = 0;
+      var futureBars = 0;
+      for (var i = 0; i < chart.data.barGroups.length; i++) {
+        final group = chart.data.barGroups[i];
+        final segments = group.barRods.first.rodStackItems;
+        final hasUncovered = segments.any((s) => s.color?.toARGB32() == uncoveredColor);
+        final day = DateTime(today.year, today.month, i + 1);
+        if (day.isBefore(today)) {
+          // 本月已过去的日子（含没记录的空日）都应有「无事项」段。
+          expect(hasUncovered, isTrue, reason: '$day 应补无事项段');
+          pastUncovered++;
+        } else if (day.isAfter(today)) {
+          // 未来日期还没发生，不能算「没有事项」。
+          expect(group.barRods.first.toY, 0, reason: '$day 不应有柱高');
+          expect(hasUncovered, isFalse, reason: '$day 不应补无事项段');
+          futureBars++;
+        }
+      }
+      expect(pastUncovered, greaterThan(0));
+      expect(futureBars, greaterThan(0), reason: '本月应含未来日期');
       store.dispose();
     });
   });
@@ -299,6 +334,55 @@ void main() {
       );
       store.dispose();
     });
+
+    testWidgets('默认列出全部分类与事项；「仅显示有记录的」可收敛', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      // 再造一个范围内完全没有记录的分类（含一个没用到的事项）。
+      final empty = (await store.category.createCategory(
+        name: '空闲分类',
+        color: 0xff22c55e,
+      )).requireValue();
+      final activities = (await store.activities.activities()).requireValue();
+      final commute = activities.firstWhere((a) => a.name == '通勤');
+      await store.category.setActivityCategories(
+        activityId: commute.id,
+        primaryCategoryId: empty.id,
+      );
+      await store.category.reload();
+      await _pump(tester, store);
+
+      var tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      // 默认全量：没记录的分类与事项也在。
+      expect(
+        tree.nodes.map((n) => n.key),
+        contains(selectionCategoryKey(empty.id)),
+      );
+      final emptyNode = tree.nodes
+          .firstWhere((n) => n.key == selectionCategoryKey(empty.id));
+      expect(emptyNode.children.map((c) => c.label), contains('通勤'));
+      expect(emptyNode.children.single.duration, Duration.zero);
+
+      // 打开开关 → 收敛到只列有记录的节点。
+      tree.onToggleChanged!(true);
+      await tester.pumpAndSettle();
+      tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      expect(
+        tree.nodes.map((n) => n.key),
+        isNot(contains(selectionCategoryKey(empty.id))),
+        reason: '无记录的分类应被收敛掉',
+      );
+
+      // 关掉 → 回到全部。
+      tree.onToggleChanged!(false);
+      await tester.pumpAndSettle();
+      tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      expect(
+        tree.nodes.map((n) => n.key),
+        contains(selectionCategoryKey(empty.id)),
+      );
+      store.dispose();
+    });
   });
 
   group('柱图按事项堆叠', () {
@@ -308,17 +392,23 @@ void main() {
       await _pump(tester, store);
 
       final chart = tester.widget<BarChart>(find.byType(BarChart).first);
-      final groups =
-          chart.data.barGroups.where((g) => g.barRods.first.toY > 0).toList();
-      expect(groups, isNotEmpty);
+      // 近 7 天里全空的日子只有「无事项」一段；有记录的那根柱是
+      // {学习, 休息, 无事项} 三段（无事项固定在最后）。
+      final groups = chart.data.barGroups
+          .where((g) => g.barRods.first.rodStackItems.length == 3)
+          .toList();
+      expect(groups, isNotEmpty, reason: '应有一根柱含两个事项 + 无事项');
       final stack = groups.first.barRods.first.rodStackItems;
-      // 当日两个事项（学习 / 休息）→ 两段。
-      expect(stack, hasLength(2));
       expect(stack.first.fromY, 0);
       for (var i = 1; i < stack.length; i++) {
         expect(stack[i].fromY, stack[i - 1].toY);
       }
       expect(stack.first.color, isNot(stack.last.color));
+      expect(
+        stack.last.color?.toARGB32(),
+        0xffd4d4d8,
+        reason: '最后一段是「无事项」灰色',
+      );
       store.dispose();
     });
 
@@ -339,14 +429,14 @@ void main() {
       await _seed(store);
       await _pump(tester, store);
 
-      // 造数只有两个事项：学习 3.5h / 休息 1h。
+      // 造数两个事项（学习 3.5h / 休息 1h）+ 尾部「无事项」→ 三段。
       final chart = tester.widget<BarChart>(find.byType(BarChart).first);
       final stack = chart.data.barGroups
-          .firstWhere((g) => g.barRods.first.rodStackItems.length == 2)
+          .firstWhere((g) => g.barRods.first.rodStackItems.length == 3)
           .barRods
           .first
           .rodStackItems;
-      expect(stack, hasLength(2));
+      expect(stack, hasLength(3));
 
       // 未悬浮时不应有 tooltip 组被激活。
       expect(
@@ -433,10 +523,13 @@ void main() {
       tree.onNone();
       await tester.pumpAndSettle();
 
-      expect(find.text('未选择任何分类或事项'), findsOneWidget);
-      expect(find.text('每日分布'), findsNothing);
-      // 点「全选」恢复。
-      await tester.tap(find.widgetWithText(FilledButton, '全选'));
+      // 清空勾选后卡片不进空态：柱图/环图/每日明细照常在位，只是全为 0。
+      expect(find.text('未选择任何分类或事项'), findsNothing);
+      expect(find.text('每日分布'), findsOneWidget);
+      expect(find.text('占比分布'), findsOneWidget);
+      expect(find.text('每日明细'), findsOneWidget);
+      // 点树卡上的「全选」恢复（空态主按钮已移除，恢复入口只剩树卡按钮）。
+      await tester.tap(find.widgetWithText(TextButton, '全选'));
       await tester.pumpAndSettle();
       expect(find.text('每日分布'), findsOneWidget);
       store.dispose();
@@ -450,6 +543,71 @@ void main() {
       await _pump(tester, store);
       expect(find.text('每日明细'), findsOneWidget);
       expect(find.text('4小时30分钟'), findsAtLeastNWidgets(1));
+      store.dispose();
+    });
+  });
+
+  group('无事项（图表开关 vs 树/总计）', () {
+    /// 柱图里灰色「无事项」段的分钟数（没有则该日返回 null）。
+    double? uncoveredMinutesFor(BarChart chart, int groupIndex) {
+      final stack = chart.data.barGroups[groupIndex].barRods.first.rodStackItems;
+      for (final s in stack) {
+        if (s.color?.toARGB32() == 0xffd4d4d8) return s.toY - s.fromY;
+      }
+      return null;
+    }
+
+    testWidgets('树恒含「无事项」；开关只改图表，总计不变', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      // 树上的无事项节点（不可在树里隐藏）。
+      expect(
+        find.descendant(
+          of: find.byType(SelectionTree),
+          matching: find.text('无事项'),
+        ),
+        findsOneWidget,
+      );
+
+      // 近 7 天：默认图里含灰色无事项段（前 6 天整天 + 今天凌晨）。
+      var chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final beforeCount = <double?>[
+        for (var i = 0; i < chart.data.barGroups.length; i++)
+          uncoveredMinutesFor(chart, i),
+      ].whereType<double>().length;
+      expect(beforeCount, greaterThan(0), reason: '默认应有灰色无事项段');
+
+      // 打开「图表隐藏无事项」→ 灰色段全部消失。
+      await tester.tap(find.text('图表隐藏无事项'));
+      await tester.pumpAndSettle();
+      chart = tester.widget<BarChart>(find.byType(BarChart).first);
+      final afterCount = <double?>[
+        for (var i = 0; i < chart.data.barGroups.length; i++)
+          uncoveredMinutesFor(chart, i),
+      ].whereType<double>().length;
+      expect(afterCount, 0, reason: '隐藏后无权事项段');
+
+      // 树上的「无事项」节点仍在（开关只管图表）。
+      expect(
+        find.descendant(
+          of: find.byType(SelectionTree),
+          matching: find.text('无事项'),
+        ),
+        findsOneWidget,
+      );
+      store.dispose();
+    });
+
+    testWidgets('总计含无事项：勾选全选时总计 = 已过去时长', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      await _pump(tester, store);
+
+      // 近 7 天共 6 个整天 + 今天 0:30 → 已过去 144.5h；有记录 4.5h。
+      // 总计（含无事项）= 144.5h = 「144小时30分钟」。
+      expect(find.text('144小时30分钟'), findsAtLeastNWidgets(1));
       store.dispose();
     });
   });

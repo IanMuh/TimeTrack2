@@ -14,6 +14,11 @@ class AppConstants {
   /// 默认分类色（与 `viewmodels/activity_category.dart` 的 `ActivityCategory.defaultColor` 一致）。
   static const defaultCategoryColor = 0xff0f766e;
 
+  /// 「无事项」时段色（饼图/柱图里"没有任何条目覆盖"的那一块）。
+  ///
+  /// 比未分配的 0xffa1a1aa 更浅更中性：它是"空缺"而不是一个真实分类。
+  static const uncoveredTimeColor = 0xffd4d4d8;
+
   /// 开放结束条目（无 endAt）的哨兵日期：2100 足够覆盖任何实际记录，
   /// 仍在 Dart DateTime 范围内。
   /// **UTC 构造（r 修复）**：本地时区 `DateTime(2100)` 对应瞬时随设备时区

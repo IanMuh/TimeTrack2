@@ -6,6 +6,8 @@ import 'package:timetrack2/app.dart';
 import '../support/provider_harness.dart';
 import 'package:timetrack2/components/tnum_text.dart';
 import 'package:timetrack2/components/controls.dart' show AppCheckbox, AppChip;
+import 'package:timetrack2/components/selection_tree.dart';
+import 'package:timetrack2/components/share_pie_chart.dart';
 import 'package:timetrack2/pages/timer_page.dart';
 import 'package:timetrack2/pages/today_page.dart';
 import 'package:timetrack2/utils/result.dart';
@@ -751,7 +753,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('今日页：日期步进 → 空日态；紧凑档隐藏预览', (tester) async {
+  testWidgets('今日页：日期步进 → 空日照常渲染布局；紧凑档隐藏预览', (tester) async {
     final store = await _createStore();
     await store.dispatcher.dispatch(
       CommandInvocation(
@@ -772,10 +774,13 @@ void main() {
     // 紧凑档无预览卡。
     expect(find.text('时间线预览'), findsNothing);
 
-    // 步进到明天 → 空日态。
+    // 步进到明天：空日不换空态，指标/选择树/饼图卡照常（数值 0）。
     await tester.tap(find.byIcon(Icons.chevron_right_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('该日暂无记录'), findsOneWidget);
+    expect(find.text('该日暂无记录'), findsNothing);
+    expect(find.text('活动数'), findsOneWidget);
+    expect(find.text('分类与事项'), findsOneWidget);
+    expect(find.text('时间占比'), findsOneWidget);
     expect(find.text('回到今天'), findsOneWidget);
     store.dispose();
   });
@@ -811,10 +816,11 @@ void main() {
     await tester.tap(find.byIcon(Icons.calendar_today_outlined));
     await tester.pumpAndSettle();
 
-    // 清空：全部已选卡消失、饼图与右侧列表都进空态（两处各一条同文案）。
+    // 清空：已选卡消失、饼图变空环（卡片骨架与文案不变，不再显示提示句）。
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
-    expect(find.text('未选择任何分类或事项'), findsWidgets);
+    expect(find.text('未选择任何分类或事项'), findsNothing);
+    expect(find.text('时间占比'), findsOneWidget);
 
     // 先勾子活动、再勾掉根分类 → 该活动仍独立成片（不随父分类一起消失）。
     await tester.tap(find.text('全选'));
@@ -832,7 +838,116 @@ void main() {
     await tester.pumpAndSettle();
     // 根分类取消但活动仍选中：饼图非空、活动数仍是 1。
     expect(find.text('未选择任何分类或事项'), findsNothing);
-    expect(find.text('学习'), findsWidgets);    store.dispose();
+    expect(find.text('学习'), findsWidgets);
+    store.dispose();
+  });
+
+  testWidgets('今日页：树默认列全部分类与事项，「仅显示有记录的」可收敛', (tester) async {
+    final store = await _createStore();
+    // 建两个分类：一个有记录（工作），一个完全没有记录（空闲分类）。
+    final work = (await store.category.createCategory(
+      name: '工作',
+      color: 0xff6366f1,
+    )).requireValue();
+    final empty = (await store.category.createCategory(
+      name: '无记录分类',
+      color: 0xff22c55e,
+    )).requireValue();
+    final activities = (await store.activities.activities()).requireValue();
+    final study = activities.firstWhere((a) => a.name == '学习');
+    await store.category.setActivityCategories(
+      activityId: study.id,
+      primaryCategoryId: work.id,
+    );
+    // 一个已挂分类但今天没用到的事项。
+    final rest = activities.firstWhere((a) => a.name == '休息');
+    await store.category.setActivityCategories(
+      activityId: rest.id,
+      primaryCategoryId: empty.id,
+    );
+    await store.dispatcher.dispatch(
+      CommandInvocation(
+        name: 'add',
+        args: const ['学习'],
+        options: const {'start': '09:00', 'end': '10:00'},
+      ),
+    );
+    await _pumpApp(tester, store);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+
+    Finder inTree(String text) => find.descendant(
+      of: find.byType(SelectionTree),
+      matching: find.text(text),
+    );
+
+    // 默认列全部：今天没用到的分类与事项也出现。
+    expect(inTree('工作'), findsOneWidget);
+    expect(inTree('无记录分类'), findsOneWidget);
+    expect(inTree('休息'), findsOneWidget);
+    // 「无事项」节点也在（今天 00:00–09:00 等空档）。
+    expect(inTree('无事项'), findsOneWidget);
+
+    // 打开「仅显示有记录的」→ 无记录的分类/事项消失，有记录的仍在。
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(inTree('工作'), findsOneWidget);
+    expect(inTree('无记录分类'), findsNothing);
+    expect(inTree('休息'), findsNothing);
+
+    // 关掉开关 → 又回到全部。
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(inTree('无记录分类'), findsOneWidget);
+    store.dispose();
+  });
+
+  testWidgets('今日页：饼图「隐藏无事项」只影响图，不改树与指标', (tester) async {
+    final store = await _createStore();
+    await store.dispatcher.dispatch(
+      CommandInvocation(
+        name: 'add',
+        args: const ['学习'],
+        options: const {'start': '09:00', 'end': '10:00'},
+      ),
+    );
+    await _pumpApp(tester, store);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+
+    final pie = find.byType(SharePieChart);
+    expect(pie, findsWidgets);
+    // 默认含「无事项」片（套件时钟 00:30，今天 00:00–00:30 是空的）。
+    expect(
+      tester.widget<SharePieChart>(pie.first).slices.any((s) => s.$1 == '无事项'),
+      isTrue,
+      reason: '饼图默认含无事项片',
+    );
+
+    // 打开「图表隐藏无事项」→ 该片从图里消失。
+    final toggle = find.descendant(
+      of: find.byType(TodayPage),
+      matching: find.text('图表隐藏无事项'),
+    );
+    expect(toggle, findsWidgets);
+    await tester.tap(find.byType(Switch).last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SharePieChart>(pie.first).slices.any((s) => s.$1 == '无事项'),
+      isFalse,
+      reason: '隐藏后饼图不含无事项片',
+    );
+
+    // 树上的「无事项」节点仍在（开关只管图表）。
+    expect(
+      find.descendant(
+        of: find.byType(SelectionTree),
+        matching: find.text('无事项'),
+      ),
+      findsOneWidget,
+      reason: '隐藏开关不影响树',
+    );
+    store.dispose();
   });
 
   testWidgets('今日页：常驻指标不随分类筛选变化', (tester) async {
@@ -874,10 +989,11 @@ void main() {
     expect(find.text('工作'), findsWidgets);
     expect(find.text('01:00:00'), findsWidgets, reason: '总时长 1 小时');
 
-    // 清空左侧分类选择：饼图空态，但常驻指标数值不变。
+    // 清空左侧分类选择：饼图变空环（卡片仍在），常驻指标数值不变。
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
-    expect(find.text('未选择任何分类或事项'), findsWidgets);
+    expect(find.text('未选择任何分类或事项'), findsNothing);
+    expect(find.text('时间占比'), findsOneWidget, reason: '饼图卡不因清空消失');
     expect(find.text('总时长'), findsOneWidget, reason: '常驻指标不随筛选消失');
     expect(find.text('01:00:00'), findsWidgets, reason: '常驻指标数值不随筛选变化');
     store.dispose();

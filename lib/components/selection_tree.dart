@@ -30,6 +30,9 @@ class SelectionTree extends StatelessWidget {
     this.fillHeight = false,
     this.maxHeight = 320,
     this.hint,
+    this.toggleLabel,
+    this.toggleValue = false,
+    this.onToggleChanged,
   });
 
   final String title;
@@ -59,6 +62,14 @@ class SelectionTree extends StatelessWidget {
 
   /// 卡片底部提示文案（可空）。
   final String? hint;
+
+  /// 可选的行内开关（如「仅显示有记录的」）：[toggleLabel] 非空时显示。
+  ///
+  /// 开关只影响**树上列什么**，不影响 [selection]——被隐藏的节点仍保留
+  /// 勾选状态，切回来时不会丢。
+  final String? toggleLabel;
+  final bool toggleValue;
+  final ValueChanged<bool>? onToggleChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +157,45 @@ class SelectionTree extends StatelessWidget {
               ),
             ],
           ),
+          if (toggleLabel != null) ...[
+            // 开关行放在标题下方、列表上方：不占表头按钮位的横向空间，
+            // 窄卡（侧栏 360）也不会挤成两行。
+            InkWell(
+              onTap: onToggleChanged == null
+                  ? null
+                  : () => onToggleChanged!(!toggleValue),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 32,
+                      height: 18,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Switch(
+                          value: toggleValue,
+                          onChanged: onToggleChanged,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      toggleLabel!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+          ],
           const SizedBox(height: 4),
           // 卡片底色由外层 Container 的不透明 BoxDecoration 绘制，会盖住
           // 上层 Scaffold Material 的 ink 层；行内的 InkWell 必须有一层自己的

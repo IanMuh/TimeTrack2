@@ -476,12 +476,6 @@ abstract class AppLocalizations {
   /// **'后一天'**
   String get nextDay;
 
-  /// No description provided for @emptyDayEntries.
-  ///
-  /// In zh, this message translates to:
-  /// **'今日暂无记录'**
-  String get emptyDayEntries;
-
   /// No description provided for @emptyRangeEntries.
   ///
   /// In zh, this message translates to:
@@ -2102,11 +2096,17 @@ abstract class AppLocalizations {
   /// **'分类与事项'**
   String get todaySelectionTitle;
 
-  /// No description provided for @todaySelectedNone.
+  /// No description provided for @todayUncovered.
   ///
   /// In zh, this message translates to:
-  /// **'未选择任何分类或事项'**
-  String get todaySelectedNone;
+  /// **'无事项'**
+  String get todayUncovered;
+
+  /// No description provided for @todayOnlyRecorded.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅显示有记录的'**
+  String get todayOnlyRecorded;
 
   /// No description provided for @todayRemove.
   ///
@@ -2155,18 +2155,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'回到今天'**
   String get todayBackToToday;
-
-  /// No description provided for @todayStartRecording.
-  ///
-  /// In zh, this message translates to:
-  /// **'开始记录吧'**
-  String get todayStartRecording;
-
-  /// No description provided for @todayEmptyDay.
-  ///
-  /// In zh, this message translates to:
-  /// **'该日暂无记录'**
-  String get todayEmptyDay;
 
   /// No description provided for @todayCreateCategory.
   ///
@@ -2468,24 +2456,6 @@ abstract class AppLocalizations {
   /// **'添加条目'**
   String get tlAdd;
 
-  /// No description provided for @tlSpanToday.
-  ///
-  /// In zh, this message translates to:
-  /// **'今天'**
-  String get tlSpanToday;
-
-  /// No description provided for @tlSpanThree.
-  ///
-  /// In zh, this message translates to:
-  /// **'三天'**
-  String get tlSpanThree;
-
-  /// No description provided for @tlSpanWeek.
-  ///
-  /// In zh, this message translates to:
-  /// **'本周'**
-  String get tlSpanWeek;
-
   /// No description provided for @tlViewEntries.
   ///
   /// In zh, this message translates to:
@@ -2534,23 +2504,17 @@ abstract class AppLocalizations {
   /// **'暂无操作日志'**
   String get tlLogsEmpty;
 
-  /// No description provided for @tlEntriesCount.
+  /// No description provided for @tlUncoveredSummary.
   ///
   /// In zh, this message translates to:
-  /// **'{n} 条记录'**
-  String tlEntriesCount(Object n);
+  /// **'无事项'**
+  String get tlUncoveredSummary;
 
-  /// No description provided for @tlIdleSummary.
+  /// No description provided for @tlUncoveredGap.
   ///
   /// In zh, this message translates to:
-  /// **'空闲'**
-  String get tlIdleSummary;
-
-  /// No description provided for @tlIdleGap.
-  ///
-  /// In zh, this message translates to:
-  /// **'空闲 {duration}'**
-  String tlIdleGap(String duration);
+  /// **'无事项 {duration}'**
+  String tlUncoveredGap(String duration);
 
   /// No description provided for @tlIdleFill.
   ///
@@ -2780,30 +2744,6 @@ abstract class AppLocalizations {
   /// **'分钟'**
   String get unitMinute;
 
-  /// No description provided for @stSelectionEmpty.
-  ///
-  /// In zh, this message translates to:
-  /// **'未选择任何分类或事项'**
-  String get stSelectionEmpty;
-
-  /// No description provided for @stSelectionEmptyHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'勾选要纳入统计的分类或事项'**
-  String get stSelectionEmptyHint;
-
-  /// No description provided for @stSelectionNoData.
-  ///
-  /// In zh, this message translates to:
-  /// **'所选分类或事项在此范围内没有记录'**
-  String get stSelectionNoData;
-
-  /// No description provided for @stSelectionNoDataHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'换个范围，或勾选其它分类与事项'**
-  String get stSelectionNoDataHint;
-
   /// No description provided for @stUnknownActivity.
   ///
   /// In zh, this message translates to:
@@ -2846,6 +2786,12 @@ abstract class AppLocalizations {
   /// **'排除自动条目'**
   String get stExcludeAuto;
 
+  /// No description provided for @stHideUncovered.
+  ///
+  /// In zh, this message translates to:
+  /// **'图表隐藏无事项'**
+  String get stHideUncovered;
+
   /// No description provided for @stExcludeAutoHint.
   ///
   /// In zh, this message translates to:
@@ -2887,18 +2833,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'暂不'**
   String get stAiNotNow;
-
-  /// No description provided for @stEmpty.
-  ///
-  /// In zh, this message translates to:
-  /// **'开始记录吧'**
-  String get stEmpty;
-
-  /// No description provided for @stEmptyHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'记录几天后，这里会呈现你的时间去向'**
-  String get stEmptyHint;
 
   /// No description provided for @stPickStart.
   ///

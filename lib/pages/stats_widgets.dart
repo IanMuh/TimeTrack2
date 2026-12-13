@@ -119,21 +119,10 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final grid = dark ? const Color(0x33ffffff) : const Color(0x22000000);
     final label = dark ? const Color(0x99ffffff) : const Color(0x99000000);
-    final l10n = AppLocalizations.of(context)!;
     final days = _days;
 
-    if (days.isEmpty) {
-      return SizedBox(
-        height: 240,
-        child: Center(
-          child: Text(
-            l10n.stEmpty,
-            style: TextStyle(fontSize: 12, color: label),
-          ),
-        ),
-      );
-    }
-
+    // 空范围不换布局：柱图照画 24h 满格坐标系（柱高全 0、无图例），
+    // 与有数据时同一张卡、同一条时间轴，只是没有柱子。
     // 图例：全范围累计 top N 事项（按出现顺序取首次），「其他」不单列。
     final legend = <(String, int)>[];
     final seen = <String>{};

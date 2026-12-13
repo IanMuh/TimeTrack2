@@ -75,7 +75,8 @@ class _SharePieChartState extends State<SharePieChart> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     // 占比按毫秒算：不足 1 分钟的切片在分钟取整后会变成 0，整片消失。
     final total = slices.fold<int>(0, (m, s) => m + s.$3.inMilliseconds);
-    if (total == 0) return SizedBox(height: height ?? 240);
+    // 空数据（范围内没记录 / 全未勾选）不换布局：环照画成空环、图例照占位，
+    // 页面骨架与有数据时完全一致，只差环里没有色块。
     final legendColor =
         dark ? const Color(0x99ffffff) : const Color(0x99000000);
 
@@ -170,6 +171,26 @@ class _SharePieChartState extends State<SharePieChart> {
               sweepDegrees: 360.0 * slices[i].$3.inMilliseconds / total,
             ),
         ];
+
+        // 空数据：PieChart 无 section 时画不出任何东西，改用同尺寸的描边
+        // 圆环占位——位置与半径和有数据时一致，页面不会"塌"成一句提示。
+        if (sections.isEmpty) {
+          return Center(
+            child: Container(
+              width: outer * 2,
+              height: outer * 2,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  width: radius,
+                  color: dark
+                      ? const Color(0x1fffffff)
+                      : const Color(0x14000000),
+                ),
+              ),
+            ),
+          );
+        }
 
         final chart = PieChart(
           PieChartData(

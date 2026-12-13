@@ -146,11 +146,15 @@ void main() {
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
-    // 步进到明天 → 空态 + 未来横幅。
+    // 步进到明天：未来横幅 + 有记录时的同一套骨架（汇总带 + 24h 概览条），
+    // 不换成整块空态。
     await tester.tap(find.byIcon(Icons.chevron_right_rounded).first);
     await tester.pumpAndSettle();
-    expect(find.text('该日暂无记录'), findsOneWidget);
     expect(find.textContaining('未来日期暂无记录'), findsOneWidget);
+    expect(find.text('总时长'), findsOneWidget);
+    expect(find.byType(TlOverviewStrip), findsOneWidget);
+    expect(find.byType(TlTimelineRow), findsNothing);
+    expect(find.text('该日暂无记录'), findsNothing);
     // 切日志视图：dispatch 已产生操作日志（switch/stop/add…）。
     await tester.tap(find.text('日志'));
     await tester.pumpAndSettle();
@@ -252,36 +256,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('时间线：多日跨度按日分组显示粘性日头', (tester) async {
+  testWidgets('时间线：跨度入口已移除，工具栏只剩条目/日志与密度', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
-    // 单日视图无日头。
+    // 三天/本周按钮不再存在。
+    expect(find.text('三天'), findsNothing);
+    expect(find.text('本周'), findsNothing);
+    expect(find.text('今天'), findsNothing);
+    // 条目/日志与密度切换仍在。
+    expect(find.text('条目'), findsOneWidget);
+    expect(find.text('日志'), findsOneWidget);
+    expect(find.text('紧凑'), findsOneWidget);
+    // 单日视图：无粘性日头，24h 概览条恒显示。
     expect(find.byType(SliverPersistentHeader), findsNothing);
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-    // 多日视图：每个有数据的日期一个粘性日头。
-    expect(find.byType(SliverPersistentHeader), findsOneWidget);
-    store.dispose();
-  });
-
-  testWidgets('时间线：单日视图有 24h 概览条，多日隐藏', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
     expect(find.byType(TlOverviewStrip), findsOneWidget);
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-    // 多日无单日 24h 坐标，概览条隐藏（否则是误导性的）。
-    expect(find.byType(TlOverviewStrip), findsNothing);
     store.dispose();
   });
 
-  testWidgets('时间线：空闲空隙 ≥5 分钟才出现一行，汇总带同步计入', (tester) async {
+  testWidgets('时间线：无事项行覆盖首尾与空隙（≥5 分钟），汇总带同步计入', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _addToday(store, '10:00', '10:30'); // 首尾相接：0 分钟空隙
@@ -291,144 +286,17 @@ void main() {
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 只有 1 条空闲行（10:31→11:30），且只在 30 分钟那处。
-    expect(find.textContaining('空闲'), findsAtLeastNWidgets(2)); // 汇总 + 空隙行
-    expect(find.text('补记'), findsOneWidget); // 只有一个可补记空隙
-    // 汇总带第 4 项是「空闲」（与空隙行同口径：只算 ≥5 分钟的断档）。
-    expect(find.text('空闲'), findsAtLeastNWidgets(1));
-    // 30 分钟空隙的标签形如 "空闲 30m"（formatDurationCompact）。
-    expect(find.textContaining('空闲 30m'), findsOneWidget);
+    // 空档行：当天 00:00→09:00（首条之前）、11:30 那处 30 分钟、
+    // 12:00→现在（末条之后）；1 分钟与 0 分钟接缝不占行。
+    expect(find.textContaining('无事项'), findsAtLeastNWidgets(2)); // 汇总 + 空档行
+    // 30 分钟空隙的标签形如 "无事项 30m"（formatDurationCompact）。
+    expect(find.textContaining('无事项 30m'), findsOneWidget);
+    // 汇总带第 4 项是「无事项」，与空档行同口径。
+    expect(find.text('无事项'), findsAtLeastNWidgets(1));
     store.dispose();
   });
 
-  testWidgets('时间线：多日跨度默认只展开锚点日，点日头可展开', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    // 跨度是"锚点日 → +N 天"，所以第二天的条目落明天（CLI 的 add 只支持
-    // 当日 HH:MM，直接走计时写路径）。
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    final tomorrow = today.add(const Duration(days: 1));
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: tomorrow.add(const Duration(hours: 9)),
-      endAt: tomorrow.add(const Duration(hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    // 两天两个粘性日头（今天 + 明天）。
-    expect(find.byType(SliverPersistentHeader), findsNWidgets(2));
-    // 默认只展开锚点日（今天）：只有今天那条的条目行可见。
-    expect(find.byType(TlTimelineRow), findsOneWidget);
-
-    // 点第二天日头展开 → 两条条目行都可见。日头是 sliver（不是 RenderBox），
-    // 不能直接 tap；点它内部带 Key 的 InkWell。
-    final headerTaps = find.byWidgetPredicate(
-      (w) =>
-          w.key is ValueKey<String> &&
-          (w.key! as ValueKey<String>).value.startsWith('tl-day-header-'),
-    );
-    expect(headerTaps, findsNWidgets(2));
-    // 日头按日期倒序（最近的在上），所以 [0] = 明天、[1] = 今天。
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNWidgets(2));
-
-    // 再点回去 → 重回收起；再点又能展开（单一真源，不会折叠后卡死）。
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsOneWidget);
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNWidgets(2));
-    store.dispose();
-  });
-
-  testWidgets('时间线：锚点日也能折叠再展开', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: today.add(const Duration(days: 1, hours: 9)),
-      endAt: today.add(const Duration(days: 1, hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    final headerTaps = find.byWidgetPredicate(
-      (w) =>
-          w.key is ValueKey<String> &&
-          (w.key! as ValueKey<String>).value.startsWith('tl-day-header-'),
-    );
-    // 倒序：first = 明天、last = 今天（锚点日）。
-    await tester.tap(headerTaps.last);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNothing); // 锚点日已折叠
-
-    await tester.tap(headerTaps.last);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsOneWidget); // 又能展开
-    store.dispose();
-  });
-
-  testWidgets('时间线：跨日隔夜不算空闲（多日视图汇总不虚高）', (tester) async {
-    final store = await _createStore();
-    // 今天 09:00 一条 + 明天 09:00 一条。两者相隔 24 小时，但那是"隔夜"，
-    // 不是当天漏记——空闲行/汇总都不该出现 24 小时。
-    await _addToday(store, '09:00', '10:00');
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: today.add(const Duration(days: 1, hours: 9)),
-      endAt: today.add(const Duration(days: 1, hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    // 隔夜断档不产生空闲行，汇总也不带「空闲」项（没有 ≥5 分钟的日间断档）。
-    expect(find.textContaining('空闲'), findsNothing);
-    expect(find.text('补记'), findsNothing);
-    store.dispose();
-  });
-
-  testWidgets('时间线：历史日期显示空闲但不可补记（add 锚定今日）', (tester) async {
+  testWidgets('时间线：历史日期显示无事项但不可补记（add 锚定今日）', (tester) async {
     final store = await _createStore();
     final xuexi = (await store.activities.activities())
         .requireValue()
@@ -439,7 +307,7 @@ void main() {
       _harnessNow.day,
     );
     final yesterday = today.subtract(const Duration(days: 1));
-    // 昨天两条、中间隔 1 小时 → 昨天视图应出现空闲行。
+    // 昨天两条、中间隔 1 小时 → 昨天视图应出现无事项行。
     await store.timer.addEntry(
       activityId: xuexi.id,
       startAt: yesterday.add(const Duration(hours: 9)),
@@ -460,19 +328,19 @@ void main() {
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 今天：空隙行带补记入口。
-    expect(find.text('补记'), findsOneWidget);
+    // 今天：空档行带补记入口。
+    expect(find.text('补记'), findsWidgets);
 
-    // 切到昨天：仍显示空闲时长，但没有补记按钮（add 只接受今日 HH:MM，
+    // 切到昨天：仍显示无事项时长，但没有补记按钮（add 只接受今日 HH:MM，
     // 在这里补记会把条目静默建到今天）。
     await tester.tap(find.byIcon(Icons.chevron_left_rounded).first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('空闲 1h'), findsOneWidget);
+    expect(find.textContaining('无事项 1h'), findsOneWidget);
     expect(find.text('补记'), findsNothing);
     store.dispose();
   });
 
-  testWidgets('时间线：单日视图跨夜条目的空闲口径与汇总一致', (tester) async {
+  testWidgets('时间线：跨夜条目按日界裁剪，无事项行与汇总同口径', (tester) async {
     final store = await _createStore();
     final xuexi = (await store.activities.activities())
         .requireValue()
@@ -482,23 +350,29 @@ void main() {
       _harnessNow.month,
       _harnessNow.day,
     );
-    // 跨夜条目 00:10–00:40（今天凌晨），再来一条 09:00–10:00 → 空隙 8h20m。
-    // 两条都 startAt 落在今天，属于同一个日分组，口径必须一致。
+    final yesterday = today.subtract(const Duration(days: 1));
+    // 跨夜条目 昨天 23:40 → 今天 00:10（今天只计 00:00–00:10），
+    // 再加一条 00:40–00:50 → 中间 30 分钟是「无事项」。
+    // 段内空档不依赖"现在"（尾部空档才依赖），断言稳定。
     await store.timer.addEntry(
       activityId: xuexi.id,
-      startAt: today.add(const Duration(minutes: 10)),
-      endAt: today.add(const Duration(minutes: 40)),
+      startAt: yesterday.add(const Duration(hours: 23, minutes: 40)),
+      endAt: today.add(const Duration(minutes: 10)),
       note: '',
     );
-    await _addToday(store, '09:00', '10:00');
+    await store.timer.addEntry(
+      activityId: xuexi.id,
+      startAt: today.add(const Duration(minutes: 40)),
+      endAt: today.add(const Duration(minutes: 50)),
+      note: '',
+    );
 
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 行上画出 8h20m 空隙，汇总带也必须是同一数值（8:20）。
-    expect(find.textContaining('空闲 8h 20m'), findsOneWidget);
-    expect(find.text('8:20'), findsOneWidget);
+    // 行上画出 30m 无事项，汇总带同样计入（同一口径）。
+    expect(find.textContaining('无事项 30m'), findsOneWidget);
     store.dispose();
   });
 
@@ -527,7 +401,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('统计：造数后渲染行与图表卡；昨天空态；AI 引导不报错', (tester) async {
+  testWidgets('统计：造数后渲染行与图表卡；空范围仍是同一套卡片；AI 引导不报错', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _addToday(store, '13:00', '15:30');
@@ -550,10 +424,14 @@ void main() {
     // 造数只落在今天；默认「近 7 天」含今天，因此有数据。
     expect(find.text('近 7 天'), findsOneWidget);
     expect(find.text('开始记录吧'), findsNothing);
-    // 步进 ← 一次 → 切到自定义的上一段窗口（不含今天）→ 空态引导。
+    // 步进 ← 一次 → 切到自定义的上一段窗口（不含今天）：范围里没有记录，
+    // 但页面不换成空态，图表卡/每日明细照常渲染（数字为 0）。
     await tester.tap(find.byIcon(Icons.chevron_left_rounded).last);
     await tester.pumpAndSettle();
-    expect(find.text('开始记录吧'), findsNWidgets(2)); // 空态标题 + 主按钮
+    expect(find.text('开始记录吧'), findsNothing);
+    expect(find.text('每日分布'), findsOneWidget);
+    expect(find.text('占比分布'), findsOneWidget);
+    expect(find.text('每日明细'), findsOneWidget);
     store.dispose();
   });
 

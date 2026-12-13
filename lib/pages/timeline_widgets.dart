@@ -3,10 +3,12 @@ import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
 import '../components/tnum_text.dart';
+import '../constants/app_constants.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/date_time_ext.dart' show formatDurationCompact;
 import '../utils/time_format.dart';
 import '../utils/day_metrics.dart' show formatEntryDuration, formatHm;
+import '../utils/uncovered_time.dart';
 import '../viewmodels/time_entry.dart';
 
 /// 时间线页子件（对照 design/timeline.html，紧凑重排版）。
@@ -67,7 +69,7 @@ class TlSummaryStrip extends StatelessWidget {
       (l10n.todayTotalDuration, formatHm(total)),
       (l10n.timerTodaySessions, '$sessions'),
       (l10n.tlLongest, formatHm(longest)),
-      if (idle != null) (l10n.tlIdleSummary, formatHm(idle)),
+      if (idle != null) (l10n.tlUncoveredSummary, formatHm(idle)),
     ];
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -477,10 +479,22 @@ double tlRowHeightFor(
 }
 
 /// 计算一段条目（已按 startAt 升序）的行布局：条目行之间插入 ≥ 阈值 的
-/// 空闲行。首个条目前的清晨不算空闲（那是没记录，不是"漏记"）。
+/// 「无事项」行。
 ///
-/// [dayBoundary] 非空时（多日视图的单个日分组）把跨日断档截断：昨天 23:00
-/// 到今天 09:00 的 10 小时是**隔夜**，不该算成当天"空闲 600 分钟"。
+/// 口径（用户 2026-12-13 定稿）：**没有被条目覆盖的时间都算「无事项」**，
+/// 包括首个条目前的清晨与末条之后的时段。因此 [windowStart]/[windowEnd]
+/// 同时决定空档的两端边界：
+/// - 单日视图传当日 0 点 → 现在（未来时间不算）；历史日传整天；
+/// - 多日视图的每个日分组传该日边界，跨日断档自然被日界截断
+///   （昨天 23:00 到今天 09:00 是隔夜，不是当天空档）。
+///
+/// 未传窗口时退化为"只画条目之间的空隙"（不补首尾）。
+///
+/// [dayBoundary] 是历史兼容参数，等价于把左界钳到日界；新调用方直接传
+/// [windowStart] 即可。
+/// [gapStart]/[gapEnd] 是「无事项」行的**绘制边界**（通常为当日 0 点 →
+/// 现在），与 [windowStart]/[windowEnd]（时长裁剪窗口）分开：
+/// 多日视图里每段只铺自己那一天，右界还要钳到 `now`——未来时间还没发生。
 List<TlRowSpec> tlRowSpecs(
   List<TimeEntry> entries, {
   required DateTime now,
@@ -489,16 +503,34 @@ List<TlRowSpec> tlRowSpecs(
   DateTime? dayBoundary,
   DateTime? windowStart,
   DateTime? windowEnd,
+  DateTime? gapStart,
+  DateTime? gapEnd,
 }) {
   final rows = <TlRowSpec>[];
+  final rawLeft = gapStart ?? windowStart ?? dayBoundary;
+  final rawRight = gapEnd ?? windowEnd;
+  // 未来日期（右界早于左界）：没有"已过去但无记录"的时间——把边界置空，
+  // 补空档的两处都因边界为 null 自然跳过，效果等同"只画条目"。
+  final hasWindow = rawLeft == null ||
+      rawRight == null ||
+      rawLeft.isBefore(rawRight);
+  final leftBound = hasWindow ? rawLeft : null;
+  final rightBound = hasWindow ? rawRight : null;
+
+  void addGap(DateTime from, DateTime to) {
+    final gap = to.difference(from);
+    if (gap.inMinutes >= kTlIdleThresholdMinutes) {
+      rows.add(TlRowSpec.idle(idleFrom: from, idleTo: to));
+    }
+  }
+
   DateTime? prevEnd;
   for (final entry in entries) {
-    if (includeIdle && prevEnd != null) {
-      final from = _laterOf(prevEnd, dayBoundary);
-      final gap = entry.startAt.difference(from);
-      // gap 为负（空隙整段落在日界之前）时 inMinutes < 阈值，自然跳过。
-      if (gap.inMinutes >= kTlIdleThresholdMinutes) {
-        rows.add(TlRowSpec.idle(idleFrom: from, idleTo: entry.startAt));
+    if (includeIdle) {
+      // 首个条目前：只有给了窗口左界才补（否则"清晨"未知，不臆造）。
+      final from = prevEnd == null ? leftBound : _laterOf(prevEnd, leftBound);
+      if (from != null && entry.startAt.isAfter(from)) {
+        addGap(from, entry.startAt);
       }
     }
     rows.add(
@@ -515,6 +547,13 @@ List<TlRowSpec> tlRowSpecs(
     );
     // 运行中条目没有结束时刻：其后不可能有"空闲"（时间还在走）。
     prevEnd = entry.endAt;
+  }
+  // 末条之后到窗口右界：运行中条目的 prevEnd 为 null，自然不补。
+  if (includeIdle && rightBound != null) {
+    final from = prevEnd == null ? leftBound : _laterOf(prevEnd, leftBound);
+    if (from != null && rightBound.isAfter(from)) {
+      addGap(from, rightBound);
+    }
   }
   return rows;
 }
@@ -535,11 +574,8 @@ class TlTimelineSection extends StatelessWidget {
     required this.unassignedActivityId,
     required this.metrics,
     required this.onEntryTap,
-    this.day,
     this.categoryLabelOf,
     this.density = TlDensity.compact,
-    this.collapsed = false,
-    this.onToggleCollapsed,
     this.showIdle = false,
     this.windowStart,
     this.windowEnd,
@@ -552,21 +588,14 @@ class TlTimelineSection extends StatelessWidget {
   final TlRowMetrics metrics;
   final ValueChanged<TimeEntry> onEntryTap;
 
-  /// 分组日（null = 单日视图，不显示日头）。
-  final DateTime? day;
-
   final String? Function(TimeEntry entry)? categoryLabelOf;
 
   final TlDensity density;
 
-  /// 整日折叠（仅多日视图有意义）。
-  final bool collapsed;
-  final VoidCallback? onToggleCollapsed;
-
   /// 显示空闲行（只显示，不可补记）。
   final bool showIdle;
 
-  /// 时长裁剪窗口（行内时长、日头小计、比例行高共用）。
+  /// 时长裁剪窗口（行内时长、比例行高共用）。
   ///
   /// 跨夜条目只计落在窗口内的部分；历史范围里的未结束条目只到窗口终点。
   final DateTime? windowStart;
@@ -580,19 +609,24 @@ class TlTimelineSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final day = this.day;
     final l10n = AppLocalizations.of(context)!;
-    final specs = collapsed
-        ? const <TlRowSpec>[]
-        : tlRowSpecs(
-            entries,
-            now: now,
-            density: density,
-            includeIdle: showIdle,
-            dayBoundary: day,
-            windowStart: windowStart,
-            windowEnd: windowEnd,
-          );
+    // 「无事项」行的边界与**时长裁剪窗口**分开算：右界钳到 now（未来时间
+    // 还没发生，不能算成"没有事项"；历史日窗口终点即整天）。
+    final rawStart = windowStart;
+    final rawEnd = windowEnd;
+    final gapStart = rawStart ?? now;
+    var gapEnd = rawEnd ?? now;
+    if (now.isBefore(gapEnd)) gapEnd = now;
+    final specs = tlRowSpecs(
+      entries,
+      now: now,
+      density: density,
+      includeIdle: showIdle,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+      gapStart: gapStart,
+      gapEnd: gapEnd,
+    );
     // 段内含秒级条目时整段用更宽的时段列，避免秒级文本被 ellipsis 截掉
     // 结束时刻；不含则保持紧凑列宽。
     final hasShort = entries.any(
@@ -605,16 +639,6 @@ class TlTimelineSection extends StatelessWidget {
         specs.isEmpty || specs.every((s) => s.height == specs.first.height);
     return SliverMainAxisGroup(
       slivers: [
-        if (day != null)
-          _DayHeaderSliver(
-            day: day,
-            entries: entries,
-            now: now,
-            windowStart: windowStart,
-            windowEnd: windowEnd,
-            collapsed: collapsed,
-            onToggle: onToggleCollapsed,
-          ),
         if (uniform)
           SliverFixedExtentList(
             itemExtent: specs.isEmpty ? kTlRowHeight : specs.first.height,
@@ -655,7 +679,8 @@ class TlTimelineSection extends StatelessWidget {
       final to = spec.idleTo!;
       final onTap = onIdleTap;
       return _IdleRow(
-        label: l10n.tlIdleGap(formatDurationCompact(to.difference(from))),
+        // 「无事项」而不是「空闲」：这段时间根本没有记录，不是"漏记的空闲"。
+        label: l10n.tlUncoveredGap(formatDurationCompact(to.difference(from))),
         // 无补记入口时只显示时长（历史/未来日期）。
         fillLabel: onTap == null ? null : l10n.tlIdleFill,
         onFill: onTap == null ? null : () => onTap(from, to),
@@ -676,10 +701,14 @@ class TlTimelineSection extends StatelessWidget {
   }
 }
 
-/// 空闲空隙行（24px）：`······ 空闲 15 分钟 ··· ＋ 补记 ······`。
+/// 无事项行（24px）：`━━ 无事项 15 分钟 ━━ ＋ 补记 ━━`。
 ///
 /// 把"没有记录的时间"显式画出来：时间轴视觉连续、一眼看出漏记多少，
 /// 点"补记"直接用该区间预填新增对话框。
+///
+/// **带底色与色条**（与饼图/柱图的「无事项」灰 `uncoveredTimeColor` 同一
+/// 色系）：此前只有一条细分割线，扫视时间轴时这一段与条目行无法区分；
+/// 现在整行铺一层淡灰底 + 左侧色条，形状上就是"一段时间"而不是"一条分隔线"。
 class _IdleRow extends StatelessWidget {
   const _IdleRow({
     required this.label,
@@ -696,172 +725,63 @@ class _IdleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final line = Expanded(
-      child: Divider(
-        height: 1,
-        thickness: 1,
-        color: scheme.outlineVariant.withValues(alpha: 0.7),
-      ),
-    );
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // 「无事项」色（与饼图/柱图同源）：深色主题下提亮一档，否则灰底在暗色
+    // 卡片上几乎不可见。
+    final uncovered = Color(AppConstants.uncoveredTimeColor);
+    // 深色主题下淡灰底几乎不可见（暗底上 10% 白灰≈背景），提浓到 0.24；
+    // 浅色主题保持 0.28——足够区分但不会抢过条目行。
+    final rowTint = dark
+        ? uncovered.withValues(alpha: 0.24)
+        : uncovered.withValues(alpha: 0.28);
+    final barColor = dark
+        ? Color.lerp(uncovered, Colors.white, 0.35)!
+        : uncovered;
+    final textColor = dark ? const Color(0xffa1a1aa) : const Color(0xff52525b);
+
     final fill = fillLabel;
     final tap = onFill;
     return InkWell(
       onTap: tap,
-      child: SizedBox(
+      child: Container(
         height: kTlIdleRowHeight,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            children: [
-              line,
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
-              ),
-              if (fill != null) ...[
-                const SizedBox(width: 8),
-                Icon(Icons.add_rounded, size: 11, color: scheme.primary),
-                Text(
-                  fill,
-                  style: TextStyle(fontSize: 10.5, color: scheme.primary),
-                ),
-              ],
-              const SizedBox(width: 8),
-              line,
-            ],
-          ),
+        // 整行淡灰底：让空档在时间轴上成为一段"可扫视的区域"而不是一条线。
+        decoration: BoxDecoration(
+          color: rowTint,
+          borderRadius: BorderRadius.circular(4),
         ),
-      ),
-    );
-  }
-}
-
-/// 粘性日头：日期 · N 条 · 小计（可点折叠整日）。
-class _DayHeaderSliver extends StatelessWidget {
-  const _DayHeaderSliver({
-    required this.day,
-    required this.entries,
-    required this.now,
-    this.windowStart,
-    this.windowEnd,
-    this.collapsed = false,
-    this.onToggle,
-  });
-
-  final DateTime day;
-  final List<TimeEntry> entries;
-  final DateTime now;
-  final DateTime? windowStart;
-  final DateTime? windowEnd;
-  final bool collapsed;
-  final VoidCallback? onToggle;
-
-  static const double _height = 34;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final locale = Localizations.localeOf(context).toLanguageTag();
-    final label = DateFormat.MMMEd(locale).format(day);
-    // 小计按日裁剪：跨夜条目只计当日部分，未结束条目只到当日 24:00（或
-    // 传入的窗口终点），与行内时长/汇总带同口径。
-    final wStart = windowStart ?? day;
-    final wEnd = windowEnd ?? DateTime(day.year, day.month, day.day + 1);
-    var sum = Duration.zero;
-    for (final e in entries) {
-      sum += e.durationInWindow(
-        windowStart: wStart,
-        windowEnd: wEnd,
-        now: now,
-      );
-    }
-    final toggle = onToggle;
-    return SliverPersistentHeader(
-      pinned: true,
-      delegate: _DayHeaderDelegate(
-        height: _height,
-        child: Material(
-          color: scheme.surface,
-          child: InkWell(
-            // Key 供测试定位（sliver 本身不是 RenderBox，无法直接 tap）。
-            key: ValueKey('tl-day-header-${day.toIso8601String()}'),
-            onTap: toggle,
-            child: SizedBox(
-              height: _height,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    if (toggle != null) ...[
-                      Icon(
-                        collapsed
-                            ? Icons.chevron_right_rounded
-                            : Icons.expand_more_rounded,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 2),
-                    ],
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      l10n.tlEntriesCount(entries.length),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const Spacer(),
-                    TnumText(
-                      formatHm(sum),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+        child: Row(
+          children: [
+            // 左侧色轨：贯穿整行高、与条目行的色轨同位同宽——空档在视觉上
+            // 是时间轴的一段，而不是夹在行间的一条分隔线。
+            Container(width: 3, color: barColor),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(fontSize: 10.5, color: textColor),
+            ),
+            if (fill != null) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.add_rounded, size: 11, color: scheme.primary),
+              Text(
+                fill,
+                style: TextStyle(fontSize: 10.5, color: scheme.primary),
+              ),
+            ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Divider(
+                height: 1,
+                thickness: 1,
+                color: barColor.withValues(alpha: dark ? 0.5 : 0.75),
               ),
             ),
-          ),
+            const SizedBox(width: 6),
+          ],
         ),
       ),
     );
   }
-}
-
-class _DayHeaderDelegate extends SliverPersistentHeaderDelegate {
-  _DayHeaderDelegate({required this.height, required this.child});
-
-  final double height;
-  final Widget child;
-
-  @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => child;
-
-  @override
-  bool shouldRebuild(covariant _DayHeaderDelegate oldDelegate) =>
-      oldDelegate.child != child || oldDelegate.height != height;
 }
 
 /// 概览条（原"比例条"tab 压缩版）：24h 比例色块 + 现在线，块可点开编辑。
@@ -891,8 +811,24 @@ class TlOverviewStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final totalMin = 24 * 60.0;
     final isToday = DateTime(now.year, now.month, now.day) == dayStart;
+    // 已过去的时间终点：未来时段还没发生，不能画成"无事项"（否则今天
+    // 一眼看去下午全是灰块）。历史日为整天。
+    final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
+    final elapsedEnd = now.isBefore(dayStart)
+        ? dayStart
+        : (now.isBefore(dayEnd) ? now : dayEnd);
+    // 「无事项」块色（与时间轴行/饼图/柱图同源）。
+    //
+    // 条底色是 surfaceContainerHighest 40%，与 uncoveredTimeColor 本身都
+    // 是浅灰——直接叠上去几乎看不出差别（实机截图核对后确认）。故向
+    // 中性深灰偏移一档：浅色主题落在 #b9b9c0 附近、深色主题用 #52525b。
+    final uncovered = Color(AppConstants.uncoveredTimeColor);
+    final uncoveredFill = dark
+        ? Color.lerp(uncovered, const Color(0xff3f3f46), 0.45)!
+        : Color.lerp(uncovered, const Color(0xff71717a), 0.35)!;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -901,6 +837,15 @@ class TlOverviewStrip extends StatelessWidget {
           final m = t.difference(dayStart).inMinutes.clamp(0, 24 * 60);
           return m / totalMin * width;
         }
+
+        // 未覆盖区间（条内按分钟坐标换算成色块）。阈值与时间轴行一致：
+        // 更短的接缝不画，避免相邻条目之间出现一条条灰缝。
+        final gaps = uncoveredIntervals(
+          [for (final e in entries) (e.startAt, e.endAt ?? now)],
+          windowStart: dayStart,
+          windowEnd: dayEnd,
+          effectiveEnd: elapsedEnd,
+        );
 
         return SizedBox(
           height: kTlStripHeight,
@@ -916,6 +861,23 @@ class TlOverviewStrip extends StatelessWidget {
                   ),
                 ),
               ),
+              // 「无事项」块画在条目色块**之下**：条目块不透明且覆盖其上，
+              // 两者不会互相遮挡；只在真正没有记录的时间段露出灰块。
+              for (final gap in gaps)
+                if (gap.to.difference(gap.from).inMinutes >=
+                    kTlIdleThresholdMinutes)
+                  Positioned(
+                    left: dxOf(gap.from),
+                    top: 3,
+                    width: (dxOf(gap.to) - dxOf(gap.from)).clamp(2.0, width),
+                    height: kTlStripHeight - 6,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: uncoveredFill,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
               for (final e in entries)
                 () {
                   final left = dxOf(e.startAt);

@@ -64,6 +64,15 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   /// 上一次算出的选择树：换范围时新树算完前占位。
   List<SelectionNode> _lastTree = const [];
 
+  /// 图表里是否隐藏「无事项」段（用户可选；树与总计不受影响）。
+  bool _hideUncoveredInCharts = false;
+
+  /// 选择树是否只显示范围内有记录的节点（默认 false = 列出全部分类与事项）。
+  ///
+  /// 与今日页同一套交互；只影响树上列什么，不影响 [_selection]——隐藏的
+  /// 节点仍保持勾选，切回来时状态还在。
+  bool _onlyRecorded = false;
+
   static DateTime _today() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -155,6 +164,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       includeAuto: !_excludeAuto,
       unassignedLabel: l10n.unassignedActivity,
       unknownActivityLabel: l10n.stUnknownActivity,
+      uncoveredLabel: l10n.todayUncovered,
+      // 与今日页一致：默认列出全部分类与事项（无记录的显示 0）。
+      includeEmpty: !_onlyRecorded,
     );
     final asyncTree = ref.watch(statsTreeProvider(treeQuery));
     final tree = asyncTree.value ?? _lastTree;
@@ -171,6 +183,10 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       othersLabel: l10n.stLegendOther,
       unassignedLabel: l10n.unassignedActivity,
       unknownActivityLabel: l10n.stUnknownActivity,
+      uncoveredLabel: l10n.todayUncovered,
+      // 「隐藏无事项」只作用于图表（柱图 + 环图）；树的「无事项」节点与
+      // 页头总计不受影响——用户可以只把灰色大块从占比里剔掉。
+      includeUncovered: !_hideUncoveredInCharts,
     );
     final async = ref.watch(statsProvider(query));
     final snapshot = async.value ?? _lastSnapshot;
@@ -179,7 +195,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
     if (async.hasError && !async.hasValue) {
       return ErrorStateView(
-        message: l10n.stEmpty,
+        // 错误态用加载失败文案（此前误用「开始记录吧」——那是空态引导语，
+        // 出现在重试卡上会让人以为是数据为空而不是加载失败）。
+        message: l10n.timerLoadFailed,
         onRetry: () => ref.invalidate(statsProvider(query)),
       );
     }
@@ -262,47 +280,22 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   /// 右侧滚动内容。
   ///
-  /// 四态区分（顺序要紧）：
-  /// 0. 树/快照还没算出 → loading（不能先闪「开始记录吧」）；
-  /// 1. 范围里**根本没记录**（选择树为空）→ 引导开始记录；
-  /// 2. 范围里有记录但**一个节点都没勾选** → 提示去勾选（配「全选」）；
-  /// 3. 勾了但选中集内无耗时 → 另一种文案（用户确实选过了）。
+  /// 两态：
+  /// 0. 树/快照还没算出 → loading（不能先闪一张全 0 的图表）；
+  /// 1. 其余一律走 [mainArea]——范围里没有记录、或一个节点都没勾选时也
+  ///    照常渲染图表卡与每日明细（数字为 0、环为空环、柱高为 0），
+  ///    页面骨架与有数据时完全一致。
   Widget _buildScrollBody(
     StatsSnapshot? snapshot,
     List<SelectionNode> tree,
     ColorScheme scheme, {
     required bool treeLoading,
   }) {
-    final hasAnyNode = tree.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.only(bottom: 40),
       children: [
         if (treeLoading || snapshot == null)
           const LoadingStateView()
-        else if (!hasAnyNode)
-          EmptyStateView(
-            icon: Icons.pie_chart_outline,
-            title: l10n.stEmpty,
-            message: l10n.stEmptyHint,
-            actionLabel: l10n.todayStartRecording,
-            onAction: () => context.go('/timer'),
-          )
-        else if (snapshot.selectedNodes.isEmpty)
-          EmptyStateView(
-            icon: Icons.filter_alt_off_outlined,
-            title: l10n.stSelectionEmpty,
-            message: l10n.stSelectionEmptyHint,
-            actionLabel: l10n.stFilterAll,
-            onAction: () => setState(() => _selection = null),
-          )
-        else if (snapshot.rows.isEmpty)
-          EmptyStateView(
-            icon: Icons.filter_alt_off_outlined,
-            title: l10n.stSelectionNoData,
-            message: l10n.stSelectionNoDataHint,
-            actionLabel: l10n.stFilterAll,
-            onAction: () => setState(() => _selection = null),
-          )
         else
           _buildMainArea(snapshot, scheme),
       ],
@@ -455,6 +448,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                   hourUnit: l10n.unitHour,
                   minuteUnit: l10n.unitMinute,
                   hint: l10n.stSelectionHint,
+                  toggleLabel: l10n.todayOnlyRecorded,
+                  toggleValue: _onlyRecorded,
+                  onToggleChanged: (v) => _mutate(() {
+                    _onlyRecorded = v;
+                    setSheetState(() {});
+                  }),
                 );
               },
             ),
@@ -504,6 +503,13 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           value: _excludeAuto,
           onChanged: (v) => setState(() => _excludeAuto = v),
           label: l10n.stExcludeAuto,
+        ),
+        // 「隐藏无事项」只影响图表占比：范围里没记录的时间占了大半时，
+        // 柱图/环图会被灰色压平，用户可临时剔除只看到真实分布。
+        AppToggle(
+          value: _hideUncoveredInCharts,
+          onChanged: (v) => setState(() => _hideUncoveredInCharts = v),
+          label: l10n.stHideUncovered,
         ),
         _buildCompactFilterEntry(tree, scheme, twoPane: twoPane),
       ],
@@ -650,6 +656,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       hourUnit: l10n.unitHour,
       minuteUnit: l10n.unitMinute,
       hint: l10n.stSelectionHint,
+      toggleLabel: l10n.todayOnlyRecorded,
+      toggleValue: _onlyRecorded,
+      onToggleChanged: (v) => _mutate(() => _onlyRecorded = v),
     );
   }
 

@@ -214,9 +214,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get nextDay => '后一天';
 
   @override
-  String get emptyDayEntries => '今日暂无记录';
-
-  @override
   String get emptyRangeEntries => '该时段暂无记录';
 
   @override
@@ -1055,7 +1052,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todaySelectionTitle => '分类与事项';
 
   @override
-  String get todaySelectedNone => '未选择任何分类或事项';
+  String get todayUncovered => '无事项';
+
+  @override
+  String get todayOnlyRecorded => '仅显示有记录的';
 
   @override
   String get todayRemove => '移除';
@@ -1082,12 +1082,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get todayBackToToday => '回到今天';
-
-  @override
-  String get todayStartRecording => '开始记录吧';
-
-  @override
-  String get todayEmptyDay => '该日暂无记录';
 
   @override
   String get todayCreateCategory => '新建分类';
@@ -1245,15 +1239,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tlAdd => '添加条目';
 
   @override
-  String get tlSpanToday => '今天';
-
-  @override
-  String get tlSpanThree => '三天';
-
-  @override
-  String get tlSpanWeek => '本周';
-
-  @override
   String get tlViewEntries => '条目';
 
   @override
@@ -1278,16 +1263,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tlLogsEmpty => '暂无操作日志';
 
   @override
-  String tlEntriesCount(Object n) {
-    return '$n 条记录';
-  }
+  String get tlUncoveredSummary => '无事项';
 
   @override
-  String get tlIdleSummary => '空闲';
-
-  @override
-  String tlIdleGap(String duration) {
-    return '空闲 $duration';
+  String tlUncoveredGap(String duration) {
+    return '无事项 $duration';
   }
 
   @override
@@ -1407,18 +1387,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unitMinute => '分钟';
 
   @override
-  String get stSelectionEmpty => '未选择任何分类或事项';
-
-  @override
-  String get stSelectionEmptyHint => '勾选要纳入统计的分类或事项';
-
-  @override
-  String get stSelectionNoData => '所选分类或事项在此范围内没有记录';
-
-  @override
-  String get stSelectionNoDataHint => '换个范围，或勾选其它分类与事项';
-
-  @override
   String get stUnknownActivity => '未知事项';
 
   @override
@@ -1440,6 +1408,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stExcludeAuto => '排除自动条目';
 
   @override
+  String get stHideUncovered => '图表隐藏无事项';
+
+  @override
   String get stExcludeAutoHint => '后台自动记录的条目不参与统计（明细、图表与聚合行同口径生效）';
 
   @override
@@ -1459,12 +1430,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stAiNotNow => '暂不';
-
-  @override
-  String get stEmpty => '开始记录吧';
-
-  @override
-  String get stEmptyHint => '记录几天后，这里会呈现你的时间去向';
 
   @override
   String get stPickStart => '选择开始日期';
