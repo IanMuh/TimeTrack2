@@ -227,7 +227,7 @@ class _TimerPageState extends ConsumerState<TimerPage> {
     final quick = TimerQuickSection(
       l10n: l10n,
       categoryFilterId: effectiveFilterId,
-      rootCategories: _categories.childrenByParent[null] ?? const [],
+      rootCategories: rootCategories ?? const [],
       childrenByParent: _categories.childrenByParent,
       categoryById: _categories.categoryById,
       categoryPaths: _categories.categoryPaths,

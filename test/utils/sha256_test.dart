@@ -253,6 +253,11 @@ void main() {
           }
         });
         final total = progress.first.value;
+        // **区分度前提**：追加必须真的发生，且若读循环读到 EOF，bytesRead
+        // 才会超过 total 快照（否则钳制分支不被触达、断言恒真）。
+        expect(appended, isTrue, reason: '回调内追加应已发生');
+        expect(file.lengthSync(), greaterThan(total),
+            reason: '文件已变长，bytesRead 才可能超过 total 快照');
         for (final p in progress) {
           expect(p.key, lessThanOrEqualTo(total),
               reason: '进度不得超过首次快照的 total（否则 UI 会显示 >100%）');

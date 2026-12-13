@@ -113,7 +113,10 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
 
   /// 已告警过的成环分类（**去重**：_rootOf 在 build 中调用，运行中页面按
   /// 1Hz 重建，不去重会每秒刷一条日志）。
-  static final Set<String> _warnedCycles = <String>{};
+  /// **实例字段而非 static**：static 会跨 State/跨测试用例共享（先渲染过的
+  /// 用例会让后续用例不再打印，且集合只增不减）；State 在 1Hz 重建间保持，
+  /// 实例字段同样达到去重效果且测试隔离。
+  final Set<String> _warnedCycles = <String>{};
 
   /// 求分类链的根。
   ///

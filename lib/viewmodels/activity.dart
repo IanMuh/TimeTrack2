@@ -20,10 +20,10 @@ class Activity {
   }) : assert(id.trim().isNotEmpty, 'id 不能为空') {
     // release 下 assert 被移除：直接构造/copyWith 传空 id 是绕过 fromMap 硬校验的
     // 旁路，空 id 会污染 ==/hashCode 且持久化后无法再反序列化（加载失败）。
-    // **trim 后判空（r 修复）**：纯空白 id（`'   '`）原先可绕过校验成为合法
-    // 主键。与 ActivityCategoryLink.fromMap 的 fromMap 校验口径对齐。
-    if (id.trim().isEmpty) {
-      throw ArgumentError.value(id, 'id', 'id 不能为空或纯空白');
+    // **拒绝纯空白与带前后空白的 id（r 修复）**：前者可绕过校验成为合法主键；
+    // 后者会与 fromMap 的判定口径分裂（外键侧不 trim，归一化会造成身份分裂）。
+    if (id.trim().isEmpty || id != id.trim()) {
+      throw ArgumentError.value(id, 'id', 'id 不能为空、纯空白或含前后空白');
     }
   }
 
@@ -100,16 +100,22 @@ class Activity {
 
   static Activity fromMap(Map<String, Object?> map) {
     final id = map['id'];
-    // **trim 口径与构造器统一（r 修复）**：构造器已拒绝纯空白 id，但这里若
-    // 仍用 `isEmpty`，外部数据 `id: '   '` 会绕过 FormatException 改抛
+    // **拒绝纯空白/带前后空白的 id（r 修复）**：构造器已拒绝纯空白 id，
+    // 这里若仍用 `isEmpty`，`id: '   '` 会绕过 FormatException 改抛
     // ArgumentError——调用方（lan_sync_server 只捕 FormatException）会把
-    // "包体非法 400" 退化成 500。返回归一化（trimmed）id，避免 `' a1 '` 与
-    // `'a1'` 成为两个不同主键。
-    if (id is! String || id.trim().isEmpty) {
+    // "包体非法 400" 退化成 500。
+    //
+    // **不做 trim 归一（重要）**：外键侧（TimeEntry.activityId、
+    // ActivityCategoryLink.activityId、TrackingRule.activityId、
+    // ActionLog.activityId）都走 readString 不 trim。若此处把活动 id 归一成
+    // 'a1' 而条目仍是 ' a1 '，同一份包体会被拆成两个身份 → 关联悬空，且
+    // replaceIfRemoteNewer 用 ' a1 ' 查不到 'a1' 行会重复插入活动。
+    // id 是 UUID，前后空白只可能来自脏数据——直接拒绝，两侧口径一致。
+    if (id is! String || id.trim().isEmpty || id != id.trim()) {
       throw const FormatException('Activity.fromMap: id 缺失或非法');
     }
     return Activity(
-      id: id.trim(),
+      id: id,
       userId: readNullableString(map['user_id']),
       name: readString(map['name']),
       color: readInt(map['color'], fallback: defaultColor),

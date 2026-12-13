@@ -60,6 +60,26 @@ void main() {
       );
     });
 
+    test('id 含前后空白 → FormatException（不 trim 归一，防外键身份分裂）', () {
+      // 外键侧（TimeEntry.activityId 等）走 readString 不 trim——若这里把
+      // ' a1 ' 归一成 'a1'，同一包体会被拆成两个身份（关联悬空 + 重复活动）。
+      // UUID 不含前后空白，这类输入只可能是脏数据，直接拒绝。
+      const base = {'updated_at': '2026-08-10T00:00:00.000000Z'};
+      expect(
+        () => Activity.fromMap({...base, 'id': ' a1 '}),
+        throwsFormatException,
+      );
+      expect(
+        () => Activity.fromMap({...base, 'id': '   '}),
+        throwsFormatException,
+      );
+      // 正常 UUID 形态不受影响。
+      expect(
+        Activity.fromMap({...base, 'id': 'a1'}).id,
+        'a1',
+      );
+    });
+
     test('clearUserId 可将 userId 置空', () {
       expect(base.copyWith(clearUserId: true).userId, isNull);
       expect(base.copyWith(userId: 'u2').userId, 'u2');

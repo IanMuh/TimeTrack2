@@ -342,8 +342,13 @@ void main() {
     expect(find.byType(GeneralSection), findsOneWidget,
         reason: '未知分区应回退 general');
     // go_router 内置错误页的特征文案不应出现。
-    expect(find.textContaining('no routes for location'), findsNothing,
-        reason: '不得落到 go_router 英文错误页');
+    // 大小写不敏感正则：go_router 内置文案是 "No routes for location"（首字母
+    // 大写），小写字面量精确匹配永远不命中 → 该断言会恒真（vacuous）。
+    expect(
+      find.textContaining(RegExp('no routes for location', caseSensitive: false)),
+      findsNothing,
+      reason: '不得落到 go_router 英文错误页',
+    );
     store.dispose();
   });
 
