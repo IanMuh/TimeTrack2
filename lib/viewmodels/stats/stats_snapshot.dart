@@ -3,7 +3,13 @@
 /// 缓存/失效语义由 `statsProvider` + family 键取代。
 library;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'stats_models.dart';
+
+/// 集合按元素比较（Set 的顺序不参与语义）。
+bool _setEquals<T>(Set<T> a, Set<T> b) =>
+    a.length == b.length && a.containsAll(b);
 
 /// 堆叠柱图单段（一个事项在一天内的时长）。
 class StatsBarSegment {
@@ -23,6 +29,18 @@ class StatsBarSegment {
   /// UI 必须按此标记判断，不能比较 [label] 文案：文案随语言变化，且用户
   /// 真的可能有一个叫「其他」的事项。
   final bool isOthers;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatsBarSegment &&
+          label == other.label &&
+          color == other.color &&
+          duration == other.duration &&
+          isOthers == other.isOthers;
+
+  @override
+  int get hashCode => Object.hash(label, color, duration, isOthers);
 }
 
 /// 堆叠柱图单日数据：当天各事项时长（已按贡献降序、超出 top N 合并为「其他」）。
@@ -37,6 +55,18 @@ class StatsBarDay {
   final DateTime day;
   final List<StatsBarSegment> segments;
   final Duration total;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatsBarDay &&
+          day == other.day &&
+          total == other.total &&
+          listEquals(segments, other.segments);
+
+  @override
+  int get hashCode =>
+      Object.hash(day, total, Object.hashAll(segments));
 }
 
 class StatsSnapshot {
@@ -72,4 +102,32 @@ class StatsSnapshot {
 
   /// 计算时是否计入自动条目。
   final bool includeAuto;
+
+  /// **值相等（r 修复）**：快照是 UI/缓存的值对象。缺 `==` 时 `statsProvider`
+  /// 重算出的数值相同实例也不同——`FutureProvider` 的相等性去重与依赖
+  /// `select` 的 widget 优化都失效（每次重算都全量重建）。
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatsSnapshot &&
+          start == other.start &&
+          end == other.end &&
+          totalDuration == other.totalDuration &&
+          containsRunningEntry == other.containsRunningEntry &&
+          includeAuto == other.includeAuto &&
+          listEquals(rows, other.rows) &&
+          listEquals(barDays, other.barDays) &&
+          _setEquals(selectedNodes, other.selectedNodes);
+
+  @override
+  int get hashCode => Object.hash(
+        start,
+        end,
+        totalDuration,
+        containsRunningEntry,
+        includeAuto,
+        Object.hashAll(rows),
+        Object.hashAll(barDays),
+        Object.hashAllUnordered(selectedNodes),
+      );
 }

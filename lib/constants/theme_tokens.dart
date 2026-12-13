@@ -47,8 +47,7 @@ class LightThemeTokens {
   static const mutedText = 0xff71717a; // zinc-500
   static const primary = 0xff4f46e5; // indigo-600
   static const accentText = 0xff4f46e5; // indigo-600（强调文字/链接）
-  static const secondary = 0xff4f46e5; // 两侧一致（accent 风格，测试契约）
-  static const shadow = 0x1a18181b;
+  static const danger = 0xffdc2626; // red-600（错误/删除/危险操作）
 }
 
 /// 深色主题令牌。
@@ -66,6 +65,5 @@ class DarkThemeTokens {
   static const mutedText = 0xffa1a1aa; // zinc-400
   static const primary = 0xff4f46e5; // indigo-600（实心按钮两主题一致）
   static const accentText = 0xff818cf8; // indigo-400（深色强调文字更亮）
-  static const secondary = 0xff4f46e5; // 两侧一致（accent 风格，测试契约）
-  static const shadow = 0x40000000;
+  static const danger = 0xffef4444; // red-500（深色下更亮一档，保可读）
 }

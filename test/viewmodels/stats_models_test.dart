@@ -197,7 +197,7 @@ void main() {
       expect(updated.color, 0xff2563eb);
     });
 
-    test('等值语义：按 id 判等（统计字段变化不反映在 ==）', () {
+    test('等值语义：全部展示字段参与判等（数值变化必须反映在 ==）', () {
       final row = StatsGroupRow(
         id: 'cat:c1',
         label: '工作',
@@ -205,17 +205,21 @@ void main() {
         count: 2,
         color: 0xff2563eb,
       );
+      // **字段变化必须不等（r 修复）**：原先只比 id，导致 totalDuration 变化时
+      // provider 的相等性去重与 select 优化漏掉真实更新（UI 不刷新）。
       expect(
         row ==
             StatsGroupRow(
               id: 'cat:c1',
-              label: '其他',
-              totalDuration: const Duration(hours: 5),
-              count: 99,
-              color: 0xffff0000,
+              label: '工作',
+              totalDuration: const Duration(hours: 5), // 只有时长变
+              count: 2,
+              color: 0xff2563eb,
             ),
-        isTrue,
+        isFalse,
+        reason: '同一 id 但时长变化必须判不等',
       );
+      // id 不同 → 不等。
       expect(
         row ==
             StatsGroupRow(
@@ -226,6 +230,18 @@ void main() {
               color: 0xff2563eb,
             ),
         isFalse,
+      );
+      // 全字段相同 → 相等。
+      expect(
+        row ==
+            StatsGroupRow(
+              id: 'cat:c1',
+              label: '工作',
+              totalDuration: const Duration(minutes: 30),
+              count: 2,
+              color: 0xff2563eb,
+            ),
+        isTrue,
       );
     });
   });

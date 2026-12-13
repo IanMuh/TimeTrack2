@@ -129,6 +129,25 @@ class TimeEntry {
     bool clearDeletedAt = false,
     bool? isAuto,
   }) {
+    // **互斥组合断言（r 修复）**：`clearX` 为 true 时会静默丢弃同时传入的
+    // 对应值（如 `clearEndAt: true, endAt: someTime` 里 endAt 被忽略），
+    // 调用方写错不会报错，容易产生非预期的字段丢失。
+    assert(
+      !(clearEndAt && endAt != null),
+      'clearEndAt 与 endAt 互斥（clear 会丢弃 endAt）',
+    );
+    assert(
+      !(clearUserId && userId != null),
+      'clearUserId 与 userId 互斥（clear 会丢弃 userId）',
+    );
+    assert(
+      !(clearActivityColorSnapshot && activityColorSnapshot != null),
+      'clearActivityColorSnapshot 与 activityColorSnapshot 互斥',
+    );
+    assert(
+      !(clearDeletedAt && deletedAt != null),
+      'clearDeletedAt 与 deletedAt 互斥（clear 会丢弃 deletedAt）',
+    );
     return TimeEntry(
       id: id ?? this.id,
       userId: clearUserId ? null : userId ?? this.userId,
@@ -190,7 +209,10 @@ class TimeEntry {
       activityId: readString(map['activity_id']),
       activityNameSnapshot: readString(map['activity_name']),
       activityColorSnapshot: readNullableInt(map['activity_color']),
-      startAt: startAt.toLocal(),
+      // 不再 `.toLocal()`：readDateTime 内部已在 parse 后统一 toLocal，
+      // 重复调用易让人误以为 readDateTime 返回 UTC（而 endAt/updatedAt
+      // 等兄弟字段都没有二次转换，口径不一致）。
+      startAt: startAt,
       endAt: endAt,
       note: readString(map['note']),
       deviceId: readString(map['device_id'], fallback: 'unknown'),
