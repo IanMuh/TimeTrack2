@@ -6,6 +6,7 @@ import 'package:timetrack2/components/activity_picker/activity_picker_widgets.da
 
 import '../support/provider_harness.dart';
 import 'package:timetrack2/components/global_timer_bar.dart';
+import 'package:timetrack2/constants/layout.dart' show AppToastSpec;
 import 'package:timetrack2/pages/settings_page.dart';
 import 'package:timetrack2/pages/stats_page.dart';
 import 'package:timetrack2/pages/timeline_page.dart';
@@ -359,7 +360,13 @@ void main() {
         reason: '操作反馈由壳层统一弹，且需显示具体活动名',
       );
       // 冲掉提示的自动关闭 Timer（防测试收尾 pending timer）。
-      await tester.pump(const Duration(seconds: 5));
+      // **用令牌驱动而非写死 5s**：提示时长来自 AppToastSpec，令牌调大后
+      // 写死值会在收尾触发 pending timer，变成与业务无关的失败。
+      await tester.pump(
+        AppToastSpec.longDuration +
+            AppToastSpec.enterDuration * 2 +
+            const Duration(milliseconds: 200),
+      );
       await tester.pumpAndSettle();
       store.dispose();
     });

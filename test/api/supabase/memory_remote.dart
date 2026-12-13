@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/api/supabase/remote_tables.dart';
 
@@ -84,6 +85,20 @@ class MemoryRemote implements RemoteTableGateway {
   /// remote_tables.dart；引引擎常量需新增跨包依赖、非循环依赖问题）。表名
   /// 变更时须与本判定同步（同 `_isSettingsTable` 内部判定点唯一）。
   static bool _isSettingsTable(String table) => table == 'profile_settings';
+
+  /// 真网关 pageSize 上限的**镜像常量**（值须与
+  /// `SupabaseRemoteTables.remoteMaxPageSize` 一致）。
+  ///
+  /// **为何不直接引用生产常量**：mock 在测试层，按依赖方向不反向 import
+  /// 生产实现（`supabase_remote_tables.dart` 会拖入 Supabase SDK）。漂移由
+  /// `remote_tables_retry_test.dart` 的一致性用例锁定（断言 mock 上限等于
+  /// 生产常量）。
+  static const _remoteMaxPageSizeMirror = 999;
+
+  /// 供一致性测试引用（漂移检测：断言本镜像 == 生产
+  /// `SupabaseRemoteTables.remoteMaxPageSize`）。
+  @visibleForTesting
+  static const remoteMaxPageSizeMirror = _remoteMaxPageSizeMirror;
 
   /// 行身份键（r53）：常规表取 `id`、profile_settings 取 `user_id`（无 id 列）——
   /// 缺失/非 String 抛带行内容的 FormatException（防直接注入 tables 的畸形行
@@ -226,6 +241,24 @@ class MemoryRemote implements RemoteTableGateway {
   /// 看到，掩盖跨用户数据泄漏类缺陷）。
   void seedRemoteOnly(String table, String id, DateTime updatedAt,
       {String idKey = 'id', required String userId}) {
+    // **与其余入口同口径的 fail-fast（r 修复）**：原实现绕过全部校验——
+    // · userId 为空/空白会造出与 seed 明确拒绝的同类"幽灵行"
+    //   （fetchRemoteUpdatedAt 永远查不到，测试失败原因难定位）；
+    // · idKey 与表类型不匹配（常规表传 user_id / profile_settings 传 id）
+    //   能落库，之后按真网关的 idKey 查询却是"远端无此行"——假阳性；
+    // · id 为空同样不允许（行身份键缺失）。
+    if (userId.trim().isEmpty) {
+      throw ArgumentError('seedRemoteOnly 的 userId 不能为空或纯空白');
+    }
+    if (id.trim().isEmpty) {
+      throw ArgumentError('seedRemoteOnly 的 id 不能为空或纯空白');
+    }
+    final expectedIdKey = _isSettingsTable(table) ? 'user_id' : 'id';
+    if (idKey != expectedIdKey) {
+      throw ArgumentError(
+        'seedRemoteOnly: $table 的 idKey 必须为 $expectedIdKey（传入 $idKey）',
+      );
+    }
     tables.putIfAbsent(table, () => {})[id] = {
       idKey: id,
       'user_id': userId,
@@ -258,10 +291,14 @@ class MemoryRemote implements RemoteTableGateway {
     if (pageSize < 1) {
       throw ArgumentError.value(pageSize, 'pageSize', '必须为正数');
     }
-    if (pageSize > 999) {
-      // 与真网关上限（_remoteMaxPageSize=999）对齐——mock 放行 1000 会让测试
+    if (pageSize > _remoteMaxPageSizeMirror) {
+      // 与真网关上限对齐——mock 放行更大值会让测试
       // 通过而生产抛 ArgumentError（假阳性）。
-      throw ArgumentError.value(pageSize, 'pageSize', '不能超过 999');
+      throw ArgumentError.value(
+        pageSize,
+        'pageSize',
+        '不能超过 $_remoteMaxPageSizeMirror',
+      );
     }
     if (page < 0) {
       throw ArgumentError.value(page, 'page', '不能为负数');

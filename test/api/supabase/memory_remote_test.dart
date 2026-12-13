@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timetrack2/api/supabase/supabase_remote_tables.dart';
 
 import 'memory_remote.dart';
 
@@ -724,6 +725,17 @@ void main() {
       );
       expect(ok.rows, isEmpty,
           reason: '合法边界（pageSize=上限、page=0）正常返回空页');
+    });
+
+    test('mock 的 pageSize 上限镜像与生产常量一致（防漂移）', () {
+      // memory_remote 因依赖方向不反向 import 生产实现，用镜像常量；
+      // 生产调低/调高上限时此断言失败，提醒同步 mock（否则 mock 放行而真
+      // 网关抛 ArgumentError，产生假阳性）。
+      expect(
+        MemoryRemote.remoteMaxPageSizeMirror,
+        SupabaseRemoteTables.remoteMaxPageSize,
+        reason: 'mock 镜像常量须与生产 remoteMaxPageSize 一致',
+      );
     });
   });
 }
