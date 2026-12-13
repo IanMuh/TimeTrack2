@@ -420,9 +420,30 @@ class LanSyncServer {
       return;
     }
 
-    final serverBundle = await bundleRepository.exportBundle(
-      sourceDeviceId: sourceDeviceId,
-    );
+    // **导出异常单独处理（r 修复）**：`exportBundle` 返回裸 SyncBundle（非
+    // AppResult），内部 `requireValue()` 会抛 StateError（Error 子类）。
+    // 若落到外层 catch，服务端**已合并客户端数据**却返回 500——客户端不应用
+    // 本次响应，双方状态不一致（服务端有、客户端认为失败）。
+    // 处理策略：仍返回 5xx（响应里没有可用 bundle，客户端确实不该应用），
+    // 但用**独立错误码**明确告诉客户端"合并已提交、仅导出失败"，便于其后续
+    // 用增量同步自愈，而不是把它当成"整次同步失败、需要重发"。
+    final SyncBundle serverBundle;
+    try {
+      serverBundle = await bundleRepository.exportBundle(
+        sourceDeviceId: sourceDeviceId,
+      );
+    } catch (e, st) {
+      stderr.writeln('[lan-sync] 合并已提交但导出失败：$e\n$st');
+      await _respond(
+        request,
+        HttpStatus.internalServerError,
+        errorEnvelope(
+          LanSyncErrorCode.serverError,
+          '合并已提交但导出失败，请稍后增量同步',
+        ),
+      );
+      return;
+    }
     await _respond(
       request,
       HttpStatus.ok,
