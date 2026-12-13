@@ -156,13 +156,26 @@ class _ActivityCategoryManagerDialogState
               .toList(growable: false);
 
     setState(() => _busy = true);
-    final ok = await callback(activity.id, categoryId, secondary);
-    final model = ok ? await widget.reload() : null;
+    // **try/finally 保证 _busy 复位**：callback 或 widget.reload() 抛异常时
+    // 原先 _busy 永久为 true，外层 AbsorbPointer 会锁死整个弹窗（用户只剩
+    // "取消"可用），且没有任何错误反馈。
+    var ok = false;
+    ActivityPickerModel? model;
+    try {
+      ok = await callback(activity.id, categoryId, secondary);
+      if (ok) model = await widget.reload();
+    } catch (e) {
+      debugPrint('CategoryManager: 分配分类失败 ${e.runtimeType}');
+      ok = false;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (model != null) _model = model;
+        });
+      }
+    }
     if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (model != null) _model = model;
-    });
     if (!ok) {
       final l10n = AppLocalizations.of(context)!;
       ScaffoldMessenger.of(

@@ -29,12 +29,17 @@ void main() {
     }
   });
 
-  test('windowTitle：多次调用返回字符串（可空）', () {
+  test('windowTitle：多次调用不抛异常，且返回非 null 时不含 NUL 填充', () {
     final detector = WindowsForegroundDetector();
     for (var i = 0; i < 3; i++) {
-      // 无前台窗口时契约允许 null；有则必为 String。
-      // ignore: unnecessary_type_check
-      expect(detector.windowTitle is String?, isTrue);
+      // `is String?` 对任何值恒真（静态类型已可判定），属无效断言。
+      // 改为验证真实契约：要么 null（无前台窗口），要么是不含 NUL 的字符串
+      // ——后者锁住"GetWindowTextW 返回值被忽略"的回归（会用 '\x00' 填充）。
+      final title = detector.windowTitle;
+      if (title != null) {
+        expect(title.contains('\u0000'), isFalse,
+            reason: '标题不得含 NUL 填充（应为实际拷贝的字符数）');
+      }
     }
   });
 }

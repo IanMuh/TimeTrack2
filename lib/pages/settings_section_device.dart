@@ -96,11 +96,9 @@ class BackupSection extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
     switch (result) {
       case CommandSuccess success:
-        final count =
-            int.tryParse(
-              RegExp(r'\d+').stringMatch(success.message ?? '') ?? '',
-            ) ??
-            0;
+        // 条数经载荷透传（import 指令 → CommandSuccess<int>）；
+        // 早期实现从 message 正则抠数字，恒得 0。
+        final count = success.data is int ? success.data as int : 0;
         messenger.showSnackBar(
           SnackBar(content: Text(l10n.settingsImportDone(count))),
         );
@@ -335,15 +333,20 @@ class _DeviceSectionState extends ConsumerState<DeviceSection> {
         .read(commandDispatcherProvider)
         .dispatch(CommandInvocation(name: 'import'));
     if (!context.mounted) return;
-    if (result case CommandSuccess success) {
-      final count =
-          int.tryParse(
-            RegExp(r'\d+').stringMatch(success.message ?? '') ?? '',
-          ) ??
-          0;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.settingsImportDone(count))));
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    switch (result) {
+      case CommandSuccess success:
+        final count = success.data is int ? success.data as int : 0;
+        messenger.showSnackBar(
+          SnackBar(content: Text(l10n.settingsImportDone(count))),
+        );
+      case CommandFailure failure:
+        // 用户取消文件对话框不是错误路径，不弹失败条。
+        if (!failure.reason.contains('未选择')) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(l10n.settingsOpFailed(failure.reason))),
+          );
+        }
     }
   }
 }

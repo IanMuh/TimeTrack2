@@ -11,12 +11,19 @@ import 'infrastructure.dart';
 /// 平台服务（PR5：由容器直接构造，释放责任落在 provider）。
 
 /// 应用壳托盘桥（非 Windows 平台为 no-op）。
-final trayServiceProvider = Provider<TrayService>((ref) => TrayService());
+final trayServiceProvider = Provider<TrayService>((ref) {
+  final service = TrayService();
+  // 构造函数注册了常驻 MethodChannel 入站处理器，必须显式摘除。
+  ref.onDispose(service.dispose);
+  return service;
+});
 
 /// Android 后台记录桥（使用情况权限 / 前台包名）。
-final androidTrackingBridgeProvider = Provider<AndroidTrackingBridge>(
-  (ref) => AndroidTrackingBridge(),
-);
+final androidTrackingBridgeProvider = Provider<AndroidTrackingBridge>((ref) {
+  final bridge = AndroidTrackingBridge();
+  ref.onDispose(bridge.dispose);
+  return bridge;
+});
 
 /// 前台应用检测器（Windows FFI / Android UsageStats / Noop）。
 ///

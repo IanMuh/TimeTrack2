@@ -339,6 +339,15 @@ void main() {
         () => h.store.ancestorChains[topId]!.add('x'),
         throwsUnsupportedError,
       );
+      // 展示用路径索引同样必须不可变（本次新增）。
+      expect(
+        () => h.store.categoryPaths[topId] = 'x',
+        throwsUnsupportedError,
+      );
+      expect(
+        () => h.store.categoryNameChains[topId]!.add('x'),
+        throwsUnsupportedError,
+      );
     });
   });
 

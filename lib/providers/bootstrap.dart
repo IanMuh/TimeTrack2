@@ -87,13 +87,21 @@ final updateManifestServiceProvider = Provider<UpdateManifestService>(
   ),
 );
 
+/// 更新验证器（含下载器）。拆成独立 provider 以便注入与释放：
+/// `UpdateDownloader` 持有自建 IOClient(HttpClient)，不 close 会泄漏连接池。
+final updateVerifierProvider = Provider<UpdateVerifier>((ref) {
+  final downloader = UpdateDownloader();
+  ref.onDispose(downloader.close);
+  return UpdateVerifier(downloader: downloader);
+});
+
 /// 应用更新引擎。
 final updateStoreProvider = Provider<UpdateStore>((ref) {
   final store = UpdateStore(
     manifestService: ref.watch(updateManifestServiceProvider),
-    verifier: UpdateVerifier(downloader: UpdateDownloader()),
-    windowsInstaller: ref.watch(windowsInstallerProvider) ??
-        _defaultWindowsInstaller(),
+    verifier: ref.watch(updateVerifierProvider),
+    windowsInstaller:
+        ref.watch(windowsInstallerProvider) ?? _defaultWindowsInstaller(),
     database: ref.watch(appDatabaseProvider),
   );
   ref.onDispose(store.dispose);
@@ -101,15 +109,21 @@ final updateStoreProvider = Provider<UpdateStore>((ref) {
 });
 
 /// Windows 默认安装器占位（目录注入留待阶段 5 挂账；非 Windows 返回 null）。
+///
+/// **路径来源必须是稳定且可写的位置**：`Directory.current` 是进程工作目录，
+/// 会被 IDE/快捷方式/`cd` 改变，甚至可能不可写；`Directory.systemTemp` 会被
+/// OS 清理且任何本机用户可写——更新场景下写入这两个位置会导致用户数据丢失
+/// 或被替换为篡改内容。
+/// 改为从可执行文件位置推导程序目录，数据目录优先用 LOCALAPPDATA。
 WindowsInstaller? _defaultWindowsInstaller() {
   if (!Platform.isWindows) return null;
-  final base = Directory.current.path;
-  return WindowsInstaller(
-    programDir: base,
-    dataDir:
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        'timetrack2${Platform.pathSeparator}data',
-  );
+  final exe = Platform.resolvedExecutable;
+  final programDir = File(exe).parent.path;
+  final localAppData = Platform.environment['LOCALAPPDATA'];
+  final dataDir = localAppData != null && localAppData.isNotEmpty
+      ? '$localAppData${Platform.pathSeparator}timetrack2'
+      : '$programDir${Platform.pathSeparator}data';
+  return WindowsInstaller(programDir: programDir, dataDir: dataDir);
 }
 
 /// LAN 设备互通引擎（主机手动启动）。
@@ -182,29 +196,35 @@ final reminderStoreProvider = Provider<ReminderStore>((ref) {
 /// 启动编排（seed/rollover/normalize/reload + 静默更新检查）；`main` 等待本 provider 完成后再挂载 UI，失败仍走
 /// 现有启动错误页。`runStartupChecks = false` 时跳过网络/清理（测试）。
 final startupProvider = FutureProvider<void>((ref) async {
+  // **所有依赖在首个 await 之前一次性取定**：
+  // 1) await 之后再 `ref.watch` 有风险——provider 在此期间被 dispose/
+  //    invalidate（数据库或仓储变化）会抛异常；
+  // 2) 在 FutureProvider 内 watch 各 store 会建立依赖，任一 store 重建都会让
+  //    整段启动编排重跑——seedActivities / rollover / normalize 等有写入
+  //    副作用的步骤会被重复执行。
   final activities = ref.watch(activityRepositoryProvider);
   final entries = ref.watch(timeEntryRepositoryProvider);
   final domain = ref.watch(domainStoresProvider);
+  final runChecks = ref.watch(runStartupChecksProvider);
+  final updateStore = runChecks ? ref.watch(updateStoreProvider) : null;
+  final syncStore = runChecks ? ref.watch(syncStoreProvider) : null;
+
   await activities.seedActivities();
   await entries.rolloverRunningEntriesIfNeeded();
   await entries.normalizeStoredCrossDayEntries();
   await domain.category.reload();
   await domain.settings.reload();
   await domain.timer.refresh();
-  if (!ref.watch(runStartupChecksProvider)) return;
+  if (!runChecks || updateStore == null || syncStore == null) return;
   unawaited(
-    ref
-        .watch(updateStoreProvider)
-        .check()
-        .catchError(
+    updateStore.check().catchError(
           (Object _) => const AppFailure<UpdateCheckResult>('启动更新检查失败'),
         ),
   );
   unawaited(
-    ref
-        .watch(syncStoreProvider)
-        .runCleanupIfDue()
-        .catchError((Object _) => const AppFailure<void>('启动清理失败')),
+    syncStore.runCleanupIfDue().catchError(
+          (Object _) => const AppFailure<void>('启动清理失败'),
+        ),
   );
 });
 

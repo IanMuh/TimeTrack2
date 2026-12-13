@@ -91,9 +91,13 @@ class TrackingForegroundService : Service() {
                         Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                 )
             }
-        val openPending = PendingIntent.getActivity(
-            this, 0, openIntent, pendingFlags(),
-        )
+        // **可空（r 修复）**：getLaunchIntentForPackage 为 @Nullable，而
+        // PendingIntent.getActivity 的 intent 参数是 @NonNull（内部会调用
+        // resolveTypeIfNeeded）——包内无 LAUNCHER 入口时直接 NPE 会让前台
+        // 服务崩溃（通知消失、记录中断）。
+        val openPending = openIntent?.let {
+            PendingIntent.getActivity(this, 0, it, pendingFlags())
+        }
 
         val toggleIntent = Intent(this, TrackingForegroundService::class.java)
             .setAction(ACTION_TOGGLE_PAUSE)
@@ -112,8 +116,9 @@ class TrackingForegroundService : Service() {
             .setContentText(text)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
-            .setContentIntent(openPending)
-            .addAction(0, actionLabel, togglePending)
+        // 无 LAUNCHER 入口时跳过点击跳转（openPending 为 null）。
+        openPending?.let { builder.setContentIntent(it) }
+        builder.addAction(0, actionLabel, togglePending)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             @Suppress("DEPRECATION")
             builder.setPriority(Notification.PRIORITY_LOW)

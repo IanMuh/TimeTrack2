@@ -362,7 +362,12 @@ class CategoryRepository with RepositoryMappings {
     try {
       final now = at ?? DateTime.now();
       await database.transaction(() async {
-        for (final op in categories) {
+        // **恢复顺序：父先子后（r 修复）**。级联删除的 undo 会把整棵子树一起
+        // 复活——若按快照原顺序（父在前，通常如此）尚可，但快照顺序无保证，
+        // 且子分类的父引用校验要求父已恢复为未删态。按 parentId 深度排序，
+        // 保证"父在子之前"写入。
+        final ordered = _orderParentsFirst(categories);
+        for (final op in ordered) {
           // **事务内行存在校验（模块门禁 high 处置）**：validate（外部预检
           // 已确认当前态 == expected）与事务之间窗口极小（异步交错），此处
           // 二次校验"恢复目标行仍存在"（防 validate 后行被物理删除导致写
@@ -386,6 +391,29 @@ class CategoryRepository with RepositoryMappings {
                   clearDeletedAt: true,
                   updatedAt: now,
                 );
+          // **父引用/环校验（r 修复）**：create/update 有父存在与环检测，但
+          // 恢复路径此前没有。撤销"把 A 从 B 下移到顶级"后再把 B 挂到 A 下，
+          // 恢复会把 A.parentId 写回 B 形成 A↔B 环——childrenByParent/
+          // descendantsOf 被污染（树遍历可能死循环），categoryPaths 也变成
+          // 不完整路径。仅在真正写回父引用时校验（softDelete 分支不改 parentId）。
+          if (!op.softDelete && target.parentId != null) {
+            final parent = await _categoryRowById(
+              target.parentId!,
+              executor: database,
+            );
+            if (parent == null || parent.deletedAt != null) {
+              // 与 create/update 的父缺失语义一致：显式拒绝而非写入悬挂引用
+              //（悬挂父会让该节点在 UI 树中直接"消失"）。
+              throw StateError('父分类不存在或已删除，无法恢复子分类层级');
+            }
+            final descendants = await _descendantIds(
+              target.id,
+              executor: database,
+            );
+            if (descendants.contains(target.parentId)) {
+              throw StateError('恢复分类层级会形成环，已拒绝');
+            }
+          }
           await database.into(database.activityCategories).insertOnConflictUpdate(
                 categoryToCompanion(target),
               );
@@ -466,6 +494,45 @@ class CategoryRepository with RepositoryMappings {
   // ---------------------------------------------------------------------------
   // 内部工具
   // ---------------------------------------------------------------------------
+
+  /// 按 parentId 依赖把分类操作排序为"父先子后"（拓扑序）。
+  ///
+  /// 级联删除 undo 需要一次性复活整棵子树：子分类的父引用校验要求父先恢复
+  /// 为未删态，因此不能沿用快照顺序。用 Kahn 算法；环/悬空父（不在本批内）
+  /// 的元素保持原相对顺序追加在末尾（它们由后续父引用校验显式拒绝或跳过）。
+  static List<({ActivityCategory entry, bool softDelete})> _orderParentsFirst(
+    List<({ActivityCategory entry, bool softDelete})> ops,
+  ) {
+    final byId = {for (final op in ops) op.entry.id: op};
+    final result = <({ActivityCategory entry, bool softDelete})>[];
+    final emitted = <String>{};
+    // 多轮扫描：每轮把父已就绪（或父不在本批）的项输出；无进展则剩余成环。
+    while (result.length < ops.length) {
+      var progressed = false;
+      for (final op in ops) {
+        if (emitted.contains(op.entry.id)) continue;
+        final parentId = op.entry.parentId;
+        // 父不在本批（悬空/已物理删）也直接输出——由父引用校验拒绝。
+        if (parentId == null ||
+            !byId.containsKey(parentId) ||
+            emitted.contains(parentId)) {
+          result.add(op);
+          emitted.add(op.entry.id);
+          progressed = true;
+        }
+      }
+      if (!progressed) {
+        // 剩余项构成环：按原顺序追加（父引用校验会拒绝并回滚）。
+        for (final op in ops) {
+          if (!emitted.contains(op.entry.id)) {
+            result.add(op);
+            emitted.add(op.entry.id);
+          }
+        }
+      }
+    }
+    return result;
+  }
 
   /// 子孙 id 集合（WITH RECURSIVE；不含自身）。可传 executor 供事务内使用。
   Future<Set<String>> _descendantIds(

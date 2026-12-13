@@ -1159,8 +1159,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get active => 'Selected';
 
   @override
-  String get categoryDeleteHint =>
-      'This deletes N sub-categories and N activity links (single undo)';
+  String categoryDeleteHint(int categories, int activities) {
+    return 'This deletes this category, $categories sub-categories and $activities activity links (single undo)';
+  }
 
   @override
   String get categoryUpdated => 'Category updated';
@@ -1380,6 +1381,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get logCategoryDelete => 'Delete category';
 
   @override
+  String get logUnknown => 'Other action';
+
+  @override
   String get logRuleUpdate => 'Rule change';
 
   @override
@@ -1401,7 +1405,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stRangeCustom => 'Custom';
 
   @override
-  String get stFilterAll => 'All';
+  String get stFilterAll => 'Select all';
 
   @override
   String get stFilterNone => 'Clear';
@@ -1429,7 +1433,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get stSelectionEmptyHint =>
-      'Check categories or activities on the left to include them';
+      'Check categories or activities to include them';
+
+  @override
+  String get stSelectionNoData =>
+      'Nothing recorded for the selected items in this range';
+
+  @override
+  String get stSelectionNoDataHint =>
+      'Try another range, or check other categories and activities';
+
+  @override
+  String get stUnknownActivity => 'Unknown activity';
 
   @override
   String get stTotal => 'Total';
@@ -1706,7 +1721,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsWipeDialogBody =>
-      'This permanently deletes all entries, activities and settings and cannot be undone. Export a backup first to avoid data loss.';
+      'This permanently deletes all entries, activities and settings on this device and cannot be undone. Cloud data is not deleted (already-synced content stays in the cloud). Export a backup first to avoid data loss.';
 
   @override
   String get settingsWipeCancel => 'Cancel';
@@ -2040,6 +2055,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsUpdateInstalling => 'Installing…';
+
+  @override
+  String get settingsUpdateInstall => 'Install now';
 
   @override
   String get settingsUpdateRestartRequired => 'Restart required';

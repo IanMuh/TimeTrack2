@@ -156,6 +156,11 @@ class TrackingStore {
         _lastMatchNote = matched.pattern;
         onChanged?.call();
       }
+    } catch (e) {
+      // 手动调用与 tick 驱动**统一收敛**：detector（FFI/usage_stats 实现最易
+      // 抛）、timer.switchToActivity 的契约外异常此前只有 _onTick 侧用
+      // catchError 兜底，手动调 poll() 会原样外抛。
+      debugPrint('TrackingStore: poll 异常 ${e.runtimeType}: $e');
     } finally {
       _polling = false;
     }

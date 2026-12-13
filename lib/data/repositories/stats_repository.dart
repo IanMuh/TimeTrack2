@@ -27,8 +27,8 @@ import 'time_entry_repository.dart';
 /// 无主分类的归并兜底文案（展示层经 ARB 覆写；此处为纯类型兜底）。
 const String unassignedCategoryLabel = '未分类';
 
-/// 活动名缺失兜底。
-const String unknownActivityLabel = '未知事项';
+/// 活动名缺失兜底（展示层经 ARB 覆写；此处为纯类型兜底）。
+const String unknownActivityLabelFallback = '未知事项';
 
 /// 统计聚合仓储。
 class StatsRepository {
@@ -47,15 +47,13 @@ class StatsRepository {
   /// [effectiveNow]：运行中条目（endAt == null）的裁剪终点，默认取当前时刻。
   /// 返回记录含 [hasRunningEntry]：**纳入结果**的条目中是否存在运行中条目。
   ///
-  /// 批次 5b compute 下沉参数：
-  /// - [includeAuto] = true 时自动记录条目计入统计；
-  /// - [categoryFilterIds] 非空时仅保留活动关联分类与所选集合有交集的条目。
+  /// [includeAuto] = true 时自动记录条目计入统计。选中集过滤由
+  /// [selectSlices] / [aggregate] 负责，查询层不做分类过滤。
   Future<AppResult<({List<StatsEntrySlice> slices, bool hasRunningEntry})>>
       slicesForRange({
     required DateTime start,
     required DateTime end,
     DateTime? effectiveNow,
-    Set<String>? categoryFilterIds,
     bool includeAuto = false,
   }) async {
     if (!start.isBefore(end)) {
@@ -111,17 +109,11 @@ class StatsRepository {
 
     final slices = <StatsEntrySlice>[];
     var hasRunningEntry = false;
-    final filterIds = categoryFilterIds;
-    final hasCategoryFilter = filterIds != null && filterIds.isNotEmpty;
     for (final entry in rangeEntries) {
       if (!includeAuto && entry.isAuto) {
         continue;
       }
       final links = linksByActivity[entry.activityId] ?? const [];
-      if (hasCategoryFilter &&
-          !links.any((link) => filterIds.contains(link.categoryId))) {
-        continue;
-      }
       if (entry.endAt == null) {
         hasRunningEntry = true;
       }
@@ -174,6 +166,7 @@ class StatsRepository {
     List<StatsEntrySlice> slices, {
     Map<String, ActivityCategory> categoryById = const {},
     String unassignedLabel = unassignedCategoryLabel,
+    String unknownActivityLabel = unknownActivityLabelFallback,
   }) {
     // 根键 → (根元信息, 事项键 → 节点)
     final rootMeta = <String, ({String label, int? color})>{};
@@ -213,7 +206,11 @@ class StatsRepository {
     final nodes = <SelectionNode>[];
     for (final entry in rootMeta.entries) {
       final children = activitiesByRoot[entry.key]!.values.toList()
-        ..sort((a, b) => b.duration.compareTo(a.duration));
+        ..sort((a, b) {
+          final byDuration = b.duration.compareTo(a.duration);
+          // 等时长用 key 兜底：Map 迭代序不应成为可见顺序。
+          return byDuration != 0 ? byDuration : a.key.compareTo(b.key);
+        });
       nodes.add(
         SelectionNode(
           key: entry.key,
@@ -224,11 +221,13 @@ class StatsRepository {
         ),
       );
     }
-    // 根按时长降序；未分配固定置底。
+    // 根按时长降序；未分配固定置底（自反性：同一节点比较返回 0）。
     nodes.sort((a, b) {
-      if (a.key == selectionUnassignedKey) return 1;
-      if (b.key == selectionUnassignedKey) return -1;
-      return b.duration.compareTo(a.duration);
+      final aUnassigned = a.key == selectionUnassignedKey;
+      final bUnassigned = b.key == selectionUnassignedKey;
+      if (aUnassigned != bUnassigned) return aUnassigned ? 1 : -1;
+      final byDuration = b.duration.compareTo(a.duration);
+      return byDuration != 0 ? byDuration : a.key.compareTo(b.key);
     });
     return nodes;
   }
@@ -247,6 +246,7 @@ class StatsRepository {
     required Set<String> selectedNodes,
     Map<String, ActivityCategory> categoryById = const {},
     String unassignedLabel = unassignedCategoryLabel,
+    String unknownActivityLabel = unknownActivityLabelFallback,
   }) {
     final totals = <String, Duration>{};
     final counts = <String, int>{};
@@ -256,18 +256,10 @@ class StatsRepository {
 
     for (final slice in slices) {
       if (slice.duration <= Duration.zero) continue;
+      final key = _selectedGroupKey(slice, selectedNodes);
+      if (key == null) continue;
       final actKey = selectionActivityKey(slice.activityId);
       final rootId = slice.rootCategoryId;
-      final rootKey =
-          rootId == null ? selectionUnassignedKey : selectionCategoryKey(rootId);
-      final String key;
-      if (selectedNodes.contains(actKey)) {
-        key = actKey;
-      } else if (selectedNodes.contains(rootKey)) {
-        key = rootKey;
-      } else {
-        continue;
-      }
       totals[key] = (totals[key] ?? Duration.zero) + slice.duration;
       counts[key] = (counts[key] ?? 0) + 1;
       labels.putIfAbsent(
@@ -327,6 +319,7 @@ class StatsRepository {
     DateTime? rangeEnd,
     int topActivities = 8,
     String othersLabel = '其他',
+    String unknownActivityLabel = unknownActivityLabelFallback,
     int othersColor = 0xffa1a1aa,
   }) {
     // 全范围每活动累计（决定 top N）与元信息。
@@ -373,13 +366,24 @@ class StatsRepository {
     }
 
     // 范围边界：未传则退化为"有数据的日"（供只关心分布、不要求补齐的调用方）。
+    //
+    // 终点是**半开区间右界**：`rangeEnd` 非零点（自定义区间 15:00）时当天
+    // 仍有部分时段要统计，故向上取整到次日零点；只看日期的调用方传 00:00
+    // 时取整结果不变。
     final dayKeys = <DateTime>{...byDay.keys};
     final start = rangeStart == null
         ? null
         : DateTime(rangeStart.year, rangeStart.month, rangeStart.day);
     final endExclusive = rangeEnd == null
         ? null
-        : DateTime(rangeEnd.year, rangeEnd.month, rangeEnd.day);
+        : DateTime(rangeEnd.year, rangeEnd.month, rangeEnd.day)
+            .add(rangeEnd.hour == 0 &&
+                    rangeEnd.minute == 0 &&
+                    rangeEnd.second == 0 &&
+                    rangeEnd.millisecond == 0 &&
+                    rangeEnd.microsecond == 0
+                ? Duration.zero
+                : const Duration(days: 1));
     if (start != null && endExclusive != null) {
       var cursor = start;
       while (cursor.isBefore(endExclusive)) {
@@ -397,6 +401,7 @@ class StatsRepository {
         activityLabels: activityLabels,
         activityColors: activityColors,
         othersLabel: othersLabel,
+        unknownActivityLabel: unknownActivityLabel,
         othersColor: othersColor,
       ),
     ];
@@ -409,6 +414,7 @@ class StatsRepository {
     required Map<String, String> activityLabels,
     required Map<String, int> activityColors,
     required String othersLabel,
+    required String unknownActivityLabel,
     required int othersColor,
   }) {
     final segments = <StatsBarSegment>[];
@@ -431,23 +437,29 @@ class StatsRepository {
         others += entry.value;
       }
     }
-    // 日内段按时长降序（上面已按此序插入），「其他」固定置底。
+    // 日内段按时长降序（上面已按此序插入），「其他」固定置底并打上标记。
     if (others > Duration.zero) {
       segments.add(
         StatsBarSegment(
           label: othersLabel,
           color: othersColor,
           duration: others,
+          isOthers: true,
         ),
       );
     }
-    return StatsBarDay(day: day, segments: segments, total: total);
+    return StatsBarDay(
+      day: day,
+      segments: List<StatsBarSegment>.unmodifiable(segments),
+      total: total,
+    );
   }
 
   /// 按选中集合筛出**参与统计**的切片（柱图/总计/明细与分组同口径）。
   ///
   /// 命中条件：事项键被选中，或该条目所属根分类键被选中。空集 = 全未选中
-  /// → 返回空。与 [aggregate] 共用同一判定，保证"图上有的都在合计里"。
+  /// → 返回空。与 [aggregate] 共用 [_selectedGroupKey] 判定，保证
+  /// "图上有的都在合计里"。
   List<StatsEntrySlice> selectSlices(
     List<StatsEntrySlice> slices,
     Set<String> selectedNodes,
@@ -456,14 +468,24 @@ class StatsRepository {
     return [
       for (final slice in slices)
         if (slice.duration > Duration.zero &&
-            (selectedNodes.contains(selectionActivityKey(slice.activityId)) ||
-                selectedNodes.contains(
-                  slice.rootCategoryId == null
-                      ? selectionUnassignedKey
-                      : selectionCategoryKey(slice.rootCategoryId!),
-                )))
+            _selectedGroupKey(slice, selectedNodes) != null)
           slice,
     ];
+  }
+
+  /// 切片的归属组键：事项键优先，否则根分类键；两者都未选中返回 null。
+  ///
+  /// 这是 `aggregate` 与 `selectSlices` 的唯一判定入口——口径扩展只改这一处。
+  static String? _selectedGroupKey(
+    StatsEntrySlice slice,
+    Set<String> selectedNodes,
+  ) {
+    final actKey = selectionActivityKey(slice.activityId);
+    if (selectedNodes.contains(actKey)) return actKey;
+    final rootId = slice.rootCategoryId;
+    final rootKey =
+        rootId == null ? selectionUnassignedKey : selectionCategoryKey(rootId);
+    return selectedNodes.contains(rootKey) ? rootKey : null;
   }
 
   /// 主分类祖先链（根 → … → 自身，含自身）：沿 parentId 向上，visited 防环、

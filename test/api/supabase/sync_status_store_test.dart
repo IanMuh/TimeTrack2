@@ -450,13 +450,26 @@ void main() {
           rejected.when(onSuccess: (_) => '', onFailure: (m) => m),
           contains(SyncStatusMessages.cursorUnreasonable),
         );
-        // read 拒绝未来存储游标
+        // read 对**超容差**未来存储游标：默认自愈（重置 + 返回空状态），
+        // 显式关闭自愈时才报失败。原行为是硬失败且全仓无 reset 调用方——
+        // 设备时钟被向后校正 >5 分钟后同步会永久失败、无恢复路径。
         await db.into(db.appMetadata).insert(AppMetadataCompanion.insert(
           key: AppMetadataKeys.lastSyncAt,
           value: future.toIso8601String(),
         ));
-        final readResult = await store.read();
-        expect(readResult.isSuccess, isFalse, reason: '未来游标 read 显式失败');
+        final healed = await store.read();
+        expect(healed.isSuccess, isTrue, reason: '默认自愈：不得永久砖化');
+        expect(healed.requireValue().lastSuccessfulSyncAt, isNull,
+            reason: '自愈后按"从未同步"处理 → 下轮全量重拉（LWW 幂等）');
+
+        // 显式关闭自愈：保持旧的显式失败语义（供上层展示"需重置"提示）。
+        await db.into(db.appMetadata).insert(AppMetadataCompanion.insert(
+          key: AppMetadataKeys.lastSyncAt,
+          value: future.toIso8601String(),
+        ));
+        final readResult =
+            await store.read(autoResetOnUnreasonableCursor: false);
+        expect(readResult.isSuccess, isFalse, reason: '关闭自愈时显式失败');
         expect(
           readResult.when(onSuccess: (_) => '', onFailure: (m) => m),
           contains(SyncStatusMessages.cursorUnreasonable),
@@ -557,7 +570,7 @@ void main() {
       }
     });
 
-    test('read：损坏游标值显式失败（不静默降级为全量）', () async {
+    test('read：损坏游标默认自愈；显式关闭自愈时失败（含原值）', () async {
       final db = AppDatabase(NativeDatabase.memory());
       try {
         final store = SyncStatusStore(database: db);
@@ -566,8 +579,22 @@ void main() {
           key: AppMetadataKeys.lastSyncAt,
           value: 'not-a-date',
         ));
-        final result = await store.read();
-        expect(result.isSuccess, isFalse, reason: '损坏游标应显式失败');
+        final healed = await store.read();
+        expect(healed.isSuccess, isTrue, reason: '损坏游标默认自愈（防永久砖化）');
+        expect(healed.requireValue().lastSuccessfulSyncAt, isNull);
+        // 自愈应已清除该键。
+        final rows = await (db.select(db.appMetadata)
+              ..where((t) => t.key.equals(AppMetadataKeys.lastSyncAt)))
+            .get();
+        expect(rows, isEmpty, reason: '自愈后游标键已清除');
+
+        await db.into(db.appMetadata).insert(AppMetadataCompanion.insert(
+          key: AppMetadataKeys.lastSyncAt,
+          value: 'not-a-date',
+        ));
+        final result =
+            await store.read(autoResetOnUnreasonableCursor: false);
+        expect(result.isSuccess, isFalse, reason: '关闭自愈时损坏游标应显式失败');
         expect(
           result.when(onSuccess: (_) => '', onFailure: (m) => m),
           contains('not-a-date'),
@@ -592,9 +619,20 @@ void main() {
           value: SyncTarget.supabase,
         ));
         await store.markFailure('损坏前的失败');
-        // read 此时失败（损坏游标）
-        expect((await store.read()).isSuccess, isFalse);
+        // read 此时**默认自愈**（不失败）——显式关闭自愈时才失败。
+        expect(
+          (await store.read(autoResetOnUnreasonableCursor: false)).isSuccess,
+          isFalse,
+          reason: '关闭自愈时损坏游标显式失败',
+        );
 
+        // 重新写入损坏态，验证 reset 仍可用作显式恢复入口。
+        await db.into(db.appMetadata).insertOnConflictUpdate(
+              AppMetadataCompanion.insert(
+                key: AppMetadataKeys.lastSyncAt,
+                value: 'not-a-date',
+              ),
+            );
         // reset 后恢复可用（从未同步状态）
         expect((await store.reset()).isSuccess, isTrue);
         final status = (await store.read()).requireValue();

@@ -298,7 +298,7 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
     TrackingRule rule, {
     Map<String, String> options = const {},
   }) async {
-    await ref
+    final result = await ref
         .read(commandDispatcherProvider)
         .dispatch(
           CommandInvocation(
@@ -307,20 +307,38 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
             options: options,
           ),
         );
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // **必须处置指令结果**：失败时此前静默无反馈，UI 仍展示"已更新"。
+    if (result case CommandFailure failure) {
+      _showFailure(failure.reason);
+    }
+    setState(() {});
   }
 
   Future<void> _deleteRule(TrackingRule rule) async {
     final l10n = AppLocalizations.of(context)!;
-    await ref
+    final result = await ref
         .read(commandDispatcherProvider)
         .dispatch(
           CommandInvocation(name: 'tracking_rule_delete', args: [rule.id]),
         );
     if (!mounted) return;
+    // 失败不得弹"已删除"——会让用户以为规则已去掉。
+    if (result case CommandFailure failure) {
+      _showFailure(failure.reason);
+      return;
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(l10n.settingsBgRuleDeleted)));
+  }
+
+  /// 指令失败统一提示（与其它设置分区口径一致）。
+  void _showFailure(String reason) {
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(l10n.settingsOpFailed(reason))));
   }
 
   Future<void> _openForm(BuildContext context, TrackingRule? existing) async {

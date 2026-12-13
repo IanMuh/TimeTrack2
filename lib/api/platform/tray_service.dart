@@ -34,6 +34,19 @@ class TrayService {
 
   final MethodChannel _channel;
 
+  /// 容器释放时调用：摘除常驻 MethodChannel 处理器并清空回调。
+  ///
+  /// 构造时注册的入站处理器若不摘除，provider 容器重建（测试多次
+  /// ProviderContainer / 热重载）后通道上仍残留指向旧实例的处理器：
+  /// native 的 trayCommand/onCloseToTray 会打到已失效回调，旧实例也无法回收。
+  void dispose() {
+    if (!kIsWeb && Platform.isWindows) {
+      _channel.setMethodCallHandler(null);
+    }
+    onCommand = null;
+    onCloseToTray = null;
+  }
+
   /// 托盘命令回调：`show` / `togglePause`（由壳层路由到导航/store）。
   void Function(String command)? onCommand;
 

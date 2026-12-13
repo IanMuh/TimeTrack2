@@ -267,7 +267,17 @@ class LanSyncClient {
   Future<AppResult<List<InternetAddress>>> _resolveVerifiedHosts(
     String host,
   ) async {
-    final addresses = await InternetAddress.lookup(host);
+    // **必须纳入 requestTimeout**：`InternetAddress.lookup` 对 `.local`(mDNS)
+    // 主机在无响应时可挂起远超 8s（类注释承诺"请求超时覆盖连接/响应头/响应体"，
+    // 解析在 try 内第一步，若不套 timeout 则契约被打破、health/pair/sync 无限等）。
+    final List<InternetAddress> addresses;
+    try {
+      addresses = await InternetAddress.lookup(host).timeout(requestTimeout);
+    } on TimeoutException {
+      return const AppFailure('主机解析超时');
+    } on SocketException catch (e) {
+      return AppFailure('主机解析失败：${e.message}');
+    }
     if (addresses.isEmpty) {
       return const AppFailure('主机解析无结果');
     }
@@ -302,12 +312,24 @@ class LanSyncClient {
       client.connectionFactory = (Uri uri, String? _, int? port) async {
         // **多地址按序回退（r 修复）**：主机解析出多个地址（如同时含 A/AAAA
         // 记录）时，首选地址族可能当前不可达（如无 IPv6 路由/端口不通）——
-        // 依次尝试全部已验证地址，全部失败抛最后异常（错误收敛到 _request
-        // 的 SocketException 分支）。
+        // 依次尝试全部已验证地址。
+        //
+        // **不能用 `Socket.startConnect` 判达**：它返回 ConnectionTask，真正的
+        // 连接结果在 `task.socket` 上；`await startConnect(...)` 几乎总成功，
+        // 连接被拒/不可达要等 HttpClient 之后 await `task.socket` 才抛——
+        // 那时已离开本 catch，首个地址失败根本不会回退到后续地址。改为先用
+        // 带独立超时的 `Socket.connect` 探测，选中可用地址后再交给 connectionFactory。
         Object? lastError;
         for (final address in verifiedAddresses) {
           try {
-            return await Socket.startConnect(address, port ?? uri.port);
+            // 探测即真实建立连接（独立超时，防首个地址黑洞吃掉整个
+            // requestTimeout）；直接把连好的 Socket 包成已完成的 ConnectionTask。
+            final socket = await Socket.connect(
+              address,
+              port ?? uri.port,
+              timeout: requestTimeout,
+            );
+            return ConnectionTask.fromSocket(Future.value(socket), () {});
           } catch (e) {
             lastError = e;
           }

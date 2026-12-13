@@ -289,12 +289,19 @@ class UpdateDownloader {
     //（覆盖无 Content-Length 的分块响应）。上限复用
     // [UpdateConfig.maxCompressedBytes]（与安装器"压缩后大小上限"同口径——
     // 传输层先于解压层拦截）。
-    final declaredTotal = response.contentLength;
+    // **归一化长度未知（r 修复）**：dart:io 的 HttpClientResponse.contentLength
+    // 与部分自定义 client（mock/代理）在长度未知时返回 **-1** 而非 null。
+    // 不归一化会导致：onProgress(received, -1) → UI 算出负百分比；返回的
+    // totalBytes = -1 违反"未提供时为 null"的契约；上限前置检查语义模糊。
+    final rawTotal = response.contentLength;
+    final declaredTotal =
+        (rawTotal != null && rawTotal >= 0) ? rawTotal : null;
     if (declaredTotal != null && declaredTotal > _maxBytes) {
       // **取消订阅立即中止（r20）**：drain() 会把整个超限响应体下载完（本功能
       // 恰要防御恶意大响应——浪费带宽/占用连接）；listen(null).cancel() 立即
-      // 停止消费、释放连接。
-      response.stream.listen(null).cancel().ignore();
+      // 停止消费、释放连接。**必须给 onError**：监听器缺失 onError 时流错误
+      // 会成为未捕获异步异常（与上方 4xx/5xx 分支的处理保持一致）。
+      response.stream.listen(null, onError: (_) {}).cancel().ignore();
       throw const DownloadSizeExceededException();
     }
     final sink = file.openWrite();

@@ -224,11 +224,13 @@ class SupabaseRemoteTables with RepositoryMappings implements RemoteTableGateway
     // 列名白名单按表收紧（纵深防御 + fail-fast）：业务表仅 id、
     // profile_settings 仅 user_id——防误用 idKey 导致空查询被误判
     // "远端无此行"而推旧覆盖新。
+    // **校验原始 idKey 而非 effectiveIdKey**：后者已被强制改写为 user_id，
+    // 用它比较恒为 false（死校验），调用方传任意非法列名都会被静默放过。
     if (table == 'profile_settings') {
-      if (effectiveIdKey != 'user_id') {
-        throw ArgumentError.value(idKey, 'idKey', 'profile_settings 仅允许 user_id');
+      if (idKey != 'id' && idKey != 'user_id') {
+        throw ArgumentError.value(idKey, 'idKey', 'profile_settings 仅允许 id/user_id');
       }
-    } else if (effectiveIdKey != 'id') {
+    } else if (idKey != 'id') {
       throw ArgumentError.value(idKey, 'idKey', '业务表仅允许 id');
     }
     final result = <String, DateTime>{};

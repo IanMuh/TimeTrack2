@@ -74,6 +74,8 @@ secrets.*
 .zcode/
 _tmp_*.json
 .ocr_*.json
+# ocr MCP 预览输出（scan/review 的临时落盘，非项目产物）
+.preview_test.json
 
 # 本地 flutter 命令输出（勿提交）
 /*_out.txt

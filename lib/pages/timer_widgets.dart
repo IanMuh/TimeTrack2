@@ -27,7 +27,6 @@ class TimerFocusSection extends StatelessWidget {
     required this.recording,
     required this.runningName,
     required this.runningColor,
-    required this.runningPath,
     required this.elapsed,
     required this.todayTotal,
     required this.todaySessions,
@@ -40,7 +39,6 @@ class TimerFocusSection extends StatelessWidget {
   final bool recording;
   final String? runningName;
   final int? runningColor;
-  final String? runningPath;
   final Duration elapsed;
   final Duration todayTotal;
   final int todaySessions;

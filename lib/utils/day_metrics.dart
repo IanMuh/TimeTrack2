@@ -25,8 +25,10 @@ class DayMetrics {
 
 /// H:MM 短格式（今日累计/卡片角标共用，如 10:42）。
 String formatHm(Duration d) {
-  final h = d.inHours;
-  final m = d.inMinutes.remainder(60);
+  // 负值钳到 0：负 Duration 的 inHours/remainder 向零截断会得到 `-1:-5`。
+  final safe = d.isNegative ? Duration.zero : d;
+  final h = safe.inHours;
+  final m = safe.inMinutes.remainder(60);
   return '$h:${m.toString().padLeft(2, '0')}';
 }
 

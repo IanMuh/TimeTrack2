@@ -24,6 +24,18 @@ class AndroidTrackingBridge {
 
   final MethodChannel _channel;
 
+  /// 容器释放时调用：摘除常驻 MethodChannel 处理器并清空回调。
+  ///
+  /// 不摘除的话，热重载/容器重建后通道上残留指向旧实例的处理器，
+  /// native 的 onPauseToggleRequested 会打到已失效回调（暂停按钮静默失效），
+  /// 旧实例也无法回收。
+  void dispose() {
+    if (isSupported) {
+      _channel.setMethodCallHandler(null);
+    }
+    onPauseRequested = null;
+  }
+
   /// 授权引导"本会话不再纠缠"标志（契约 §6.3：暂不开启后本会话内不再
   /// 自动弹出；应用重启自然复位）。非 Android 平台恒 true（无引导）。
   bool guideDismissedThisSession = !isSupported;
@@ -54,6 +66,9 @@ class AndroidTrackingBridge {
       return await _channel.invokeMethod<bool>('isUsageGranted') ?? false;
     } on PlatformException {
       return false;
+    } on MissingPluginException {
+      // 原生实现未注册（单测/宿主环境）：与查询失败同语义，返回安全默认值。
+      return false;
     }
   }
 
@@ -66,6 +81,9 @@ class AndroidTrackingBridge {
           '';
     } on PlatformException {
       return '';
+    } on MissingPluginException {
+      // 原生实现未注册（单测/宿主环境）：视为"不可检测"。
+      return '';
     }
   }
 
@@ -75,6 +93,9 @@ class AndroidTrackingBridge {
     try {
       await _channel.invokeMethod<void>('openUsageAccessSettings');
     } on PlatformException {
+      // MissingPluginException 不是 PlatformException 子类（原生实现未注册/
+      // 单测宿主环境时抛出），单独捕获保证"非实现即安全默认值"契约。
+    } on MissingPluginException {
       // 打开失败不阻断 UI。
     }
   }
@@ -88,6 +109,9 @@ class AndroidTrackingBridge {
     try {
       await _channel.invokeMethod<void>('requestNotificationPermission');
     } on PlatformException {
+      // MissingPluginException 不是 PlatformException 子类（原生实现未注册/
+      // 单测宿主环境时抛出），单独捕获保证"非实现即安全默认值"契约。
+    } on MissingPluginException {
       // 用户拒绝/异常不阻断流程（通知不可见但服务仍可运行）。
     }
   }
@@ -118,6 +142,9 @@ class AndroidTrackingBridge {
         'channelName': channelName,
       });
     } on PlatformException {
+      // MissingPluginException 不是 PlatformException 子类（原生实现未注册/
+      // 单测宿主环境时抛出），单独捕获保证"非实现即安全默认值"契约。
+    } on MissingPluginException {
       // 服务启动失败（厂商限制等）不阻断 UI。
     }
   }
@@ -128,6 +155,9 @@ class AndroidTrackingBridge {
     try {
       await _channel.invokeMethod<void>('stopTrackingService');
     } on PlatformException {
+      // MissingPluginException 不是 PlatformException 子类（原生实现未注册/
+      // 单测宿主环境时抛出），单独捕获保证"非实现即安全默认值"契约。
+    } on MissingPluginException {
       // 忽略：未运行时停止是 no-op 失败。
     }
   }
@@ -195,6 +225,11 @@ class AndroidForegroundDetector implements ForegroundDetector {
         _cachedPackage = package;
         onPackageChanged?.call(package);
       }
+    } catch (e) {
+      // 通道编解码异常/宿主环境缺失等：本轮保持上次缓存，不向调用方逃逸。
+      // maybeRefresh 由时钟 tick 高频驱动（unawaited），异常逃逸会变成未捕获
+      // 异步错误并反复刷屏。
+      debugPrint('[android-tracking] 刷新前台包名失败：${e.runtimeType}');
     } finally {
       _refreshing = false;
     }

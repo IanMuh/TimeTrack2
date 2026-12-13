@@ -16,7 +16,6 @@ import '../providers/data.dart';
 import '../providers/engines.dart';
 import '../stores/settings_store.dart';
 import '../viewmodels/selection_tree.dart';
-import '../viewmodels/stats/stats_models.dart';
 import '../viewmodels/stats/stats_snapshot.dart';
 import 'stats_widgets.dart';
 
@@ -51,9 +50,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   DateTime _customEnd = _today();
   bool _excludeAuto = false;
 
-  /// 选中节点键集合（`cat:` / `act:` / `unassigned`）；空 = 全选语义。
+  /// 选中节点键集合（`cat:` / `act:` / `unassigned`）；null = 未改过，
+  /// 跟随当前树的全选（**空集不是「全选」**，是「全未选中」）。
   Set<String>? _selection;
-  final Set<String> _treeExpanded = {};
+
+  /// 折叠中的根节点键集合（空集 = 全部展开）。
+  final Set<String> _treeCollapsed = {};
 
   /// 上一次成功算出的统计快照：family 换键后新键算完前用它占位，
   /// 避免改筛选时整页闪 loading。
@@ -115,8 +117,26 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         for (final n in tree) n.key,
       };
 
-  Set<String> _selectionOf(List<SelectionNode> tree) =>
-      _selection ?? _defaultSelection(tree);
+  /// 当前生效的选中集。
+  ///
+  /// 树换范围后整体替换，上一范围才有的 `cat:/act:` 键必须收敛掉——否则
+  /// 页头「已选 N」会大于树上可见节点数，`StatsQuery` 的键里也会带无效项。
+  /// 求交放在这里（而不是 setState 里）保证任何读路径都拿到收敛后的值。
+  Set<String> _selectionOf(List<SelectionNode> tree) {
+    final current = _selection;
+    if (current == null) return _defaultSelection(tree);
+    final keys = <String>{
+      for (final node in tree) ...[
+        node.key,
+        for (final child in node.children) child.key,
+      ],
+    };
+    if (current.every(keys.contains)) return current;
+    return {
+      for (final key in current)
+        if (keys.contains(key)) key,
+    };
+  }
 
   // ---------------------------------------------------------------------------
   // 构建
@@ -133,15 +153,24 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       start: start,
       end: end,
       includeAuto: !_excludeAuto,
+      unassignedLabel: l10n.unassignedActivity,
+      unknownActivityLabel: l10n.stUnknownActivity,
     );
-    final tree = ref.watch(statsTreeProvider(treeQuery)).value ?? _lastTree;
-    if (tree.isNotEmpty) _lastTree = tree;
+    final asyncTree = ref.watch(statsTreeProvider(treeQuery));
+    final tree = asyncTree.value ?? _lastTree;
+    if (asyncTree.value != null) _lastTree = asyncTree.value!;
     final selection = _selectionOf(tree);
+    // 首帧树还没算出来：此时 selection 为空集，若直接按快照判空会先闪一下
+    // 「开始记录吧」。把树加载态一路传到正文，由它决定显示 loading。
+    final treeLoading = asyncTree.isLoading && asyncTree.value == null;
     final query = StatsQuery(
       start: start,
       end: end,
       includeAuto: !_excludeAuto,
       selectedNodes: selection,
+      othersLabel: l10n.stLegendOther,
+      unassignedLabel: l10n.unassignedActivity,
+      unknownActivityLabel: l10n.stUnknownActivity,
     );
     final async = ref.watch(statsProvider(query));
     final snapshot = async.value ?? _lastSnapshot;
@@ -194,13 +223,23 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                                 constraints: const BoxConstraints(
                                   maxWidth: AppLayout.statsContent,
                                 ),
-                                child: _buildScrollBody(snapshot, tree, scheme),
+                                child: _buildScrollBody(
+                                  snapshot,
+                                  tree,
+                                  scheme,
+                                  treeLoading: treeLoading,
+                                ),
                               ),
                             ),
                           ),
                         ],
                       )
-                    : _buildScrollBody(snapshot, tree, scheme),
+                    : _buildScrollBody(
+                        snapshot,
+                        tree,
+                        scheme,
+                        treeLoading: treeLoading,
+                      ),
               ),
             ],
           );
@@ -223,20 +262,22 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
   /// 右侧滚动内容。
   ///
-  /// 三态区分（顺序要紧）：
+  /// 四态区分（顺序要紧）：
+  /// 0. 树/快照还没算出 → loading（不能先闪「开始记录吧」）；
   /// 1. 范围里**根本没记录**（选择树为空）→ 引导开始记录；
-  /// 2. 范围里有记录但**一个节点都没勾选** → 提示去左侧勾选（不是"没记录"）；
-  /// 3. 勾了但选中集内无耗时 → 同样是筛选空态。
+  /// 2. 范围里有记录但**一个节点都没勾选** → 提示去勾选（配「全选」）；
+  /// 3. 勾了但选中集内无耗时 → 另一种文案（用户确实选过了）。
   Widget _buildScrollBody(
     StatsSnapshot? snapshot,
     List<SelectionNode> tree,
-    ColorScheme scheme,
-  ) {
+    ColorScheme scheme, {
+    required bool treeLoading,
+  }) {
     final hasAnyNode = tree.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.only(bottom: 40),
       children: [
-        if (snapshot == null)
+        if (treeLoading || snapshot == null)
           const LoadingStateView()
         else if (!hasAnyNode)
           EmptyStateView(
@@ -246,11 +287,19 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             actionLabel: l10n.todayStartRecording,
             onAction: () => context.go('/timer'),
           )
-        else if (snapshot.selectedNodes.isEmpty || snapshot.rows.isEmpty)
+        else if (snapshot.selectedNodes.isEmpty)
           EmptyStateView(
             icon: Icons.filter_alt_off_outlined,
             title: l10n.stSelectionEmpty,
             message: l10n.stSelectionEmptyHint,
+            actionLabel: l10n.stFilterAll,
+            onAction: () => setState(() => _selection = null),
+          )
+        else if (snapshot.rows.isEmpty)
+          EmptyStateView(
+            icon: Icons.filter_alt_off_outlined,
+            title: l10n.stSelectionNoData,
+            message: l10n.stSelectionNoDataHint,
             actionLabel: l10n.stFilterAll,
             onAction: () => setState(() => _selection = null),
           )
@@ -380,7 +429,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                   title: l10n.stSelectionTitle,
                   nodes: tree,
                   selection: selection,
-                  collapsed: _treeExpanded,
+                  collapsed: _treeCollapsed,
                   onToggle: (key) => _mutate(() {
                     final next = {...selection};
                     next.contains(key) ? next.remove(key) : next.add(key);
@@ -388,9 +437,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                     setSheetState(() {});
                   }),
                   onToggleExpand: (key) => _mutate(() {
-                    _treeExpanded.contains(key)
-                        ? _treeExpanded.remove(key)
-                        : _treeExpanded.add(key);
+                    _treeCollapsed.contains(key)
+                        ? _treeCollapsed.remove(key)
+                        : _treeCollapsed.add(key);
                     setSheetState(() {});
                   }),
                   onAll: () => _mutate(() {
@@ -403,6 +452,8 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                   }),
                   allLabel: l10n.stFilterAll,
                   noneLabel: l10n.stFilterNone,
+                  hourUnit: l10n.unitHour,
+                  minuteUnit: l10n.unitMinute,
                   hint: l10n.stSelectionHint,
                 );
               },
@@ -436,7 +487,11 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             ),
             const SizedBox(width: AppSpacing.sm),
             TnumText(
-              formatDurationCn(total, hourUnit: l10n.unitHour, minuteUnit: l10n.unitMinute),
+              formatDuration(
+                total,
+                hourUnit: l10n.unitHour,
+                minuteUnit: l10n.unitMinute,
+              ),
               style: const TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w600,
@@ -577,28 +632,30 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       title: l10n.stSelectionTitle,
       nodes: tree,
       selection: selection,
-      collapsed: _treeExpanded,
+      collapsed: _treeCollapsed,
       onToggle: (key) => _mutate(() {
         final next = {...selection};
         next.contains(key) ? next.remove(key) : next.add(key);
         _selection = next;
       }),
       onToggleExpand: (key) => _mutate(() {
-        _treeExpanded.contains(key)
-            ? _treeExpanded.remove(key)
-            : _treeExpanded.add(key);
+        _treeCollapsed.contains(key)
+            ? _treeCollapsed.remove(key)
+            : _treeCollapsed.add(key);
       }),
       onAll: () => _mutate(() => _selection = _defaultSelection(tree)),
       onNone: () => _mutate(() => _selection = const {}),
       allLabel: l10n.stFilterAll,
       noneLabel: l10n.stFilterNone,
+      hourUnit: l10n.unitHour,
+      minuteUnit: l10n.unitMinute,
       hint: l10n.stSelectionHint,
     );
   }
 
   void _mutate(VoidCallback action) => setState(action);
 
-  Widget _buildMainArea(dynamic snapshot, ColorScheme scheme) {
+  Widget _buildMainArea(StatsSnapshot snapshot, ColorScheme scheme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -608,12 +665,16 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             final bar = _card(
               scheme,
               l10n.stDailyChart,
-              StDailyBarChart(days: snapshot.barDays as List<StatsBarDay>),
+              StDailyBarChart(days: snapshot.barDays),
             );
             final pie = _card(
               scheme,
               l10n.stShareChart,
-              SharePieChart(slices: _slices(snapshot)),
+              SharePieChart(
+                slices: _slices(snapshot),
+                hourUnit: l10n.unitHour,
+                minuteUnit: l10n.unitMinute,
+              ),
             );
             if (constraints.maxWidth < 1024) {
               return Column(children: [bar, const SizedBox(height: 14), pie]);
@@ -629,7 +690,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           },
         ),
         const SizedBox(height: 14),
-        _buildDailyDetail(snapshot as StatsSnapshot, scheme),
+        _buildDailyDetail(snapshot, scheme),
       ],
     );
   }
@@ -638,8 +699,8 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   ///
   /// [StatsSnapshot.rows] 已是混合粒度的分组结果（选中事项单独成组、其余归
   /// 所属分类），不存在父子重复计数，直接取用即可。
-  List<(String, Color, Duration)> _slices(dynamic snapshot) {
-    final rows = (snapshot.rows as List).cast<StatsGroupRow>().toList()
+  List<(String, Color, Duration)> _slices(StatsSnapshot snapshot) {
+    final rows = snapshot.rows.toList()
       ..sort((a, b) => b.totalDuration.compareTo(a.totalDuration));
     final top = rows.take(6).toList();
     var others = Duration.zero;
@@ -709,7 +770,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                   ),
                   const SizedBox(width: 10),
                   TnumText(
-                    formatDurationCn(
+                    formatDuration(
                       d.total,
                       hourUnit: l10n.unitHour,
                       minuteUnit: l10n.unitMinute,

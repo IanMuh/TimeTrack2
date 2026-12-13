@@ -150,7 +150,10 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  // ShowWindow 的返回值是"窗口此前是否可见"，不是调用是否成功——首次显示时
+  // 前状态为隐藏会返回 FALSE，被误判为失败。改用 IsWindowVisible 判定。
+  ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return IsWindowVisible(window_handle_) != FALSE;
 }
 
 // static
@@ -222,7 +225,10 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      // 仅在**激活**时转移焦点：WA_INACTIVE 时强塞焦点会把焦点从用户刚点击的
+      // 其它应用抢回来。
+      if (child_content_ != nullptr &&
+          LOWORD(wparam) != WA_INACTIVE) {
         SetFocus(child_content_);
       }
       return 0;
@@ -232,7 +238,9 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  // 用回调参数 hwnd：WM_DESTROY 后 window_handle_ 已置空，且 WM_NCCREATE 前
+  // 尚未赋值——传 nullptr 给 DefWindowProc 会语义异常。
+  return DefWindowProc(hwnd, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {

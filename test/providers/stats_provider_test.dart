@@ -130,8 +130,10 @@ void main() {
       final activities = await container.read(activitiesProvider.future);
       final target = activities.firstWhere((a) => !a.isUnassigned);
 
+      // 日历日推算（DST 安全）：固定 24h 相减在切换日会偏移一小时。
+      DateTime dayBefore(int n) => DateTime(today.year, today.month, today.day - n);
       for (final dayOffset in [0, 1]) {
-        final day = today.subtract(Duration(days: dayOffset));
+        final day = dayBefore(dayOffset);
         await repo.createManualEntry(
           activityId: target.id,
           startAt: day.add(const Duration(hours: 9)),
@@ -142,14 +144,14 @@ void main() {
 
       final snapshot = await container.read(
         statsProvider(StatsQuery(
-          start: today.subtract(const Duration(days: 1)),
-          end: today.add(const Duration(days: 1)),
+          start: dayBefore(1),
+          end: DateTime(today.year, today.month, today.day + 1),
           includeAuto: true,
           selectedNodes: {selectionUnassignedKey},
         )).future,
       );
       expect(snapshot.barDays, hasLength(2));
-      expect(snapshot.barDays.first.day, today.subtract(const Duration(days: 1)));
+      expect(snapshot.barDays.first.day, dayBefore(1));
       expect(snapshot.barDays.last.day, today);
       expect(snapshot.barDays.last.total, const Duration(hours: 1));
     });

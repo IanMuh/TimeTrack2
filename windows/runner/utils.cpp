@@ -14,7 +14,10 @@ void CreateAndAttachConsole() {
       _dup2(_fileno(stdout), 1);
     }
     if (freopen_s(&unused, "CONOUT$", "w", stderr)) {
-      _dup2(_fileno(stdout), 2);
+      // 兜底以 fd 2 自身为目标：原实现用 _fileno(stdout)，把 stderr 指到
+      // stdout 的句柄；该分支恰是 freopen 失败时，stdout 可能已失效
+      //（_fileno 返回 -1，_dup2 静默失败）。
+      _dup2(_fileno(stderr), 2);
     }
     std::ios::sync_with_stdio();
     FlutterDesktopResyncOutputStreams();

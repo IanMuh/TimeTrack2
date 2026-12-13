@@ -198,6 +198,13 @@ class AppMetadata extends Table {
 }
 
 /// 数据类：同步对端（LAN/云）。
+///
+/// **已知风险（挂起，见待办）**：`token` 以明文 TEXT 落库。SQLite 文件可被
+/// 备份导出（文件互通/调试工具）——LAN 配对 token 属短生命周期、仅同网段
+/// 可用的凭证，风险等级低于云 JWT；但导出 `.timetrack.json` 时应确保不含
+/// 此表（当前导出用 SyncBundle，只含 6 张业务表，已隔离）。
+/// 彻底修复需 `flutter_secure_storage`（二期依赖，阶段 0 已锁定不含它），
+/// 故本阶段不改表结构，改由导出路径隔离 + 此文档声明风险。
 @DataClassName('SyncPeerRow')
 class SyncPeers extends Table {
   TextColumn get id => text()();
@@ -274,43 +281,35 @@ class AppDatabase extends _$AppDatabase {
           // drift addColumn 对带默认值/约束的列可能生成 SQLite 拒绝的 DDL，
           // 手工 ALTER 省略 CHECK 不影响读写正确性）。
           if (from < 3) {
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN theme_mode '
-              "TEXT NOT NULL DEFAULT 'light'",
-            );
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN week_start_day '
-              'INTEGER NOT NULL DEFAULT 1',
-            );
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN use24_hour_format '
-              'BOOLEAN NOT NULL DEFAULT 1',
-            );
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN default_record_minutes '
-              'INTEGER NOT NULL DEFAULT 25',
-            );
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN quick_reminder_enabled '
-              'BOOLEAN NOT NULL DEFAULT 1',
-            );
-            await customStatement(
-              'ALTER TABLE profile_settings ADD COLUMN '
-              'background_tracking_enabled BOOLEAN NOT NULL DEFAULT 0',
-            );
+            // **统一走幂等加列（r 修复）**：v4/v5 分支已用 pragma_table_info
+            // 做存在性检查，v3 这 6 条没做——一旦该分支在"列已加、schemaVersion
+            // 未提交"或用户手工修库/回滚后重跑，就会 `duplicate column name`
+            // 抛错导致 beforeOpen 中断、**应用启动失败**。
+            for (final (column, ddl) in const [
+              ('theme_mode', "TEXT NOT NULL DEFAULT 'light'"),
+              ('week_start_day', 'INTEGER NOT NULL DEFAULT 1'),
+              ('use_24_hour_format', 'BOOLEAN NOT NULL DEFAULT 1'),
+              ('default_record_minutes', 'INTEGER NOT NULL DEFAULT 25'),
+              ('quick_reminder_enabled', 'BOOLEAN NOT NULL DEFAULT 1'),
+              (
+                'background_tracking_enabled',
+                'BOOLEAN NOT NULL DEFAULT 0',
+              ),
+            ]) {
+              await _addColumnIfMissing(
+                table: 'profile_settings',
+                column: column,
+                ddl: ddl,
+              );
+            }
             // tracking_rules.enabled：v1 升级路径（from < 2）的
             // m.createTable 已按最新表定义建表（含 enabled），仅 v2 存量库
             // 需要补列——检查列存在性幂等执行（防 duplicate column）。
-            final hasEnabled = await customSelect(
-              "SELECT 1 FROM pragma_table_info('tracking_rules') "
-              "WHERE name = 'enabled'",
-            ).get();
-            if (hasEnabled.isEmpty) {
-              await customStatement(
-                'ALTER TABLE tracking_rules ADD COLUMN enabled '
-                'BOOLEAN NOT NULL DEFAULT 1',
-              );
-            }
+            await _addColumnIfMissing(
+              table: 'tracking_rules',
+              column: 'enabled',
+              ddl: 'BOOLEAN NOT NULL DEFAULT 1',
+            );
           }
           // 批次 4 修复（schema v4）：v3 迁移把 `use24HourFormat` 的列名手写成
           // `use_24_hour_format`，而 drift 生成的列名按驼峰拆分为
@@ -350,6 +349,22 @@ class AppDatabase extends _$AppDatabase {
           }
         },
       );
+
+  /// 幂等加列：列已存在则跳过（防 `duplicate column name` 中断迁移、
+  /// 导致 beforeOpen 抛错进而应用启动失败）。
+  Future<void> _addColumnIfMissing({
+    required String table,
+    required String column,
+    required String ddl,
+  }) async {
+    final exists = await customSelect(
+      'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+      variables: [Variable(table), Variable(column)],
+    ).get();
+    if (exists.isEmpty) {
+      await customStatement('ALTER TABLE $table ADD COLUMN $column $ddl');
+    }
+  }
 
   /// 执行 PRAGMA；失败静默忽略（部分 SQLite 构建不支持个别参数）。
   Future<void> _tryPragma(String statement) async {
@@ -422,6 +437,92 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_tracking_rules_activity '
       'ON tracking_rules (activity_id)',
+    );
+    // **同步增量索引（其余 5 张业务表）**：各仓储的 `xxxSince(since)` 都按
+    // `updated_at >= ? ORDER BY updated_at` 查询且**包含墓碑行**（删除必须能
+    // 传播），而上面的部分索引首列是 start_at / is_favorite / occurred_at 等、
+    // 谓词为 `deleted_at IS NULL`——既用不上首列、也滤掉了墓碑，云同步每次
+    // 拉取都会全表扫描并随数据量线性劣化。
+    //
+    // **列序用 `(updated_at, user_id)`**：这 5 张表的 `xxxSince` 只有
+    // `updated_at >= ?` 范围谓词（本地没有 `WHERE user_id = ? AND ...`），
+    // `user_id` 作前导列无法用于范围定位、也无法满足 ORDER BY；放次列作覆盖列
+    // 即可。
+    //
+    // **与 tracking_rules 的差异（如实说明）**：`idx_tracking_rules_sync` 仍是
+    // `(user_id, updated_at)`（由 @TableIndex 与下方 DDL 共同定义，已被
+    // database_migration_test 的列序断言锁定为既有契约）。该索引同样无法完美
+    // 服务 `rulesSince` 的 `updated_at >= ?` 查询，属已知的次优；改成
+    // `(updated_at, user_id)` 需同步改 @TableIndex、DDL 与迁移测试三处，
+    // 留待后续 schema 改造时一并处理。
+    //
+    // **表存在性保护**：旧版库在升级途中可能尚未建表（如 v1 库还没
+    // sync_peers），对不存在的表 CREATE INDEX 会抛错并使 beforeOpen 失败。
+    //
+    // **只在列序不符时才重建（关键：本方法在 beforeOpen 中每次冷启动执行）**：
+    // `CREATE INDEX IF NOT EXISTS` 按索引名判重，已用旧列序建过的库不会重建；
+    // 但无条件 DROP+重建会让十万级的 time_entries/action_logs 每次启动都做
+    // 一次全表建索引 + 等量 WAL 写入，启动延迟随数据量线性劣化。用
+    // pragma_index_info 比对现有列序，仅不一致时重建。
+    Future<void> ensureIndex(
+      String table,
+      String indexName,
+      String columns,
+    ) async {
+      final tableExists = await customSelect(
+        'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?',
+        variables: [const Variable('table'), Variable(table)],
+      ).get();
+      if (tableExists.isEmpty) return;
+
+      final indexExists = await customSelect(
+        'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?',
+        variables: [const Variable('index'), Variable(indexName)],
+      ).get();
+      if (indexExists.isNotEmpty) {
+        // 比对现有列序（期望 'updated_at, user_id' 等）。
+        // **两处健壮性（r 修复）**：
+        // 1) 表达式索引时 pragma_index_info.name 为 NULL——直接 `as String`
+        //    会抛 TypeError，而本方法在 beforeOpen 中，一旦抛错整个库打不开；
+        //    用 `as String? ?? ''` 让"名字不符"走重建分支而不是崩溃。
+        // 2) 比较前按逗号切分 + trim，消除对调用方空格格式的隐式耦合（若传
+        //    'updated_at,user_id' 与 join(', ') 永不相等 → 每次冷启动都重建，
+        //    正好把性能收益退回）。
+        final existing = await customSelect(
+          'SELECT name FROM pragma_index_info(?) ORDER BY seqno',
+          variables: [Variable(indexName)],
+        ).get();
+        final existingColumns = existing
+            .map((r) => (r.data['name'] as String?)?.trim() ?? '')
+            .join(',');
+        final expectedColumns =
+            columns.split(',').map((c) => c.trim()).join(',');
+        if (existingColumns == expectedColumns) return; // 已是最新形态：零成本跳过
+        await customStatement('DROP INDEX IF EXISTS $indexName');
+      }
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS $indexName ON $table ($columns)',
+      );
+    }
+
+    for (final table in const [
+      'time_entries',
+      'activities',
+      'activity_categories',
+      'activity_category_links',
+      'action_logs',
+    ]) {
+      await ensureIndex(
+        table,
+        'idx_${table}_sync',
+        'updated_at, user_id',
+      );
+    }
+    // sync_peers 按 kind 取最新（LAN 对端查询）。
+    await ensureIndex(
+      'sync_peers',
+      'idx_sync_peers_kind_updated',
+      'kind, updated_at',
     );
   }
 }

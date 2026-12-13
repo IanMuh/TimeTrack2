@@ -116,13 +116,28 @@ class SyncStatusStore with RepositoryMappings {
 
   /// 读取当前同步状态（按 userId 分区键点查，**单事务**保证快照一致——防
   /// 各次 await 之间被写入交错读到互相矛盾的快照）。
-  Future<AppResult<SyncStatus>> read({String? userId}) async {
+  ///
+  /// [autoResetOnUnreasonableCursor]：损坏/超容差未来游标时**自动重置**该用户
+  /// 分区的同步状态并返回"从未同步"（下一轮全量重同步；LWW 幂等，不会丢数据）。
+  ///
+  /// **为何需要（r 修复）**：原实现对这类游标走硬失败，而全仓没有任何
+  /// `reset()` 的生产调用方——设备时钟被向后校正超过 5 分钟（或游标被写成
+  /// 脏值）后，`read()` 每轮失败 → 同步永久失败、无自动恢复路径，用户侧
+  /// 表现为"同步一直报错"且数据本身完好。容差内可自愈、超容差却永久砖化，
+  /// 语义不对称。
+  Future<AppResult<SyncStatus>> read({
+    String? userId,
+    bool autoResetOnUnreasonableCursor = true,
+  }) async {
     final normalized = _normalizeUserId(userId); // 编程错误在 try 之外直接抛
     try {
       return await database.transaction(() async {
         DateTime? lastSyncAt;
         String? lastError;
         String? lastTarget;
+        // 游标需自愈时的标记（事务内先读完再统一处理，避免在循环里删除/写入
+        // 打断当前 select 的快照）。
+        var cursorUnusable = false;
         final statusKeys = {
           _statusKey(AppMetadataKeys.lastSyncAt, normalized):
               AppMetadataKeys.lastSyncAt,
@@ -150,6 +165,10 @@ class SyncStatusStore with RepositoryMappings {
               // 解析，游标单调比较会发生时区漂移。
               final parsed = DateTime.tryParse(value);
               if (parsed == null || !parsed.isUtc) {
+                if (autoResetOnUnreasonableCursor) {
+                  cursorUnusable = true;
+                  break;
+                }
                 return AppFailure('${SyncStatusMessages.cursorCorrupted}$value');
               }
               // 未来时间游标（旧版本写入/远端时钟偏差）显式失败：上层据此
@@ -158,6 +177,10 @@ class SyncStatusStore with RepositoryMappings {
               if (parsed.isAfter(
                 DateTime.now().toUtc().add(cursorTolerance),
               )) {
+                if (autoResetOnUnreasonableCursor) {
+                  cursorUnusable = true;
+                  break;
+                }
                 return AppFailure(
                   '${SyncStatusMessages.cursorUnreasonable}，需重置：$value',
                 );
@@ -174,6 +197,15 @@ class SyncStatusStore with RepositoryMappings {
               lastTarget = value.isEmpty ? null : value;
               break;
           }
+        }
+        if (cursorUnusable) {
+          // **一次性自愈**：清除该分区的游标/目标/错误，返回"从未同步"状态。
+          // 下一轮 syncNow 走全量拉取；LWW 幂等，重复处理不丢数据。
+          // 事务内删除与上面的读取共用同一快照，不会读到半重置状态。
+          await (database.delete(database.appMetadata)
+                ..where((t) => t.key.isIn(statusKeys.keys.toList())))
+              .go();
+          return const AppSuccess(SyncStatus());
         }
         return AppSuccess(SyncStatus(
           lastSuccessfulSyncAt: lastSyncAt,

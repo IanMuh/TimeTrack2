@@ -30,6 +30,17 @@ void main() {
         .read(activityProvider.notifier)
         .createActivity(name: '运动', color: 0xFF00FF00);
     expect(created, isA<AppSuccess<Activity>>());
+    // **不能只数通知次数**：即使 createActivity 忽略传入的 name/color、或
+    // onChanged 在未落库时被触发，计数照样递增。断言写入内容 + 回查仓储。
+    final activity = created.requireValue();
+    expect(activity.name, '运动');
+    expect(activity.color, 0xFF00FF00);
+    final persisted = await store.activities.activities();
+    expect(
+      persisted.requireValue().map((a) => a.name),
+      contains('运动'),
+      reason: '新建活动必须真的落库',
+    );
     expect(container.read(activityProvider), 2);
   });
 
@@ -44,8 +55,24 @@ void main() {
     );
     expect(container.read(activityProvider), 1);
 
+    final revisionBeforeUndo = store.dataRevision.value;
     final undone = await store.undo.undo();
     expect(undone.isSuccess, isTrue);
+    // **计数掩盖不了"applier 空转"**：核对软删真的落库（不变式 9）。
+    expect(store.dataRevision.value, revisionBeforeUndo + 1,
+        reason: '撤销也是数据变更来源，须 bump 修订号');
+    final all = await store.activities.activities(includeDeleted: true);
+    expect(
+      all.requireValue().where((a) => a.name == '阅读' && a.isDeleted),
+      isNotEmpty,
+      reason: '撤销新建 = 软删该行（含墓碑可见）',
+    );
+    final visible = await store.activities.activities();
+    expect(
+      visible.requireValue().where((a) => a.name == '阅读'),
+      isEmpty,
+      reason: '软删后默认查询不再返回',
+    );
     expect(container.read(activityProvider), 2);
   });
 }

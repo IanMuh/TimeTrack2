@@ -21,10 +21,16 @@ class SharePieChart extends StatefulWidget {
   const SharePieChart({
     super.key,
     required this.slices, // (label, color, duration)
+    required this.hourUnit,
+    required this.minuteUnit,
     this.height = 240,
   });
 
   final List<(String, Color, Duration)> slices;
+
+  /// 时长单位词（由调用方从 ARB 注入，保证中英一致）。
+  final String hourUnit;
+  final String minuteUnit;
 
   /// 固定高度；null = 填满父级（父级需给出确定高度）。
   final double? height;
@@ -42,6 +48,18 @@ class _SharePieChartState extends State<SharePieChart> {
 
   /// 指针最近位置（用于把标签放在环的左右侧）。
   Offset? _hoverPos;
+
+  @override
+  void didUpdateWidget(SharePieChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 切片变短（换范围/改选中集）后旧索引可能越界：直接复位，
+    // 等下一次指针事件重新命中，避免 RangeError 与错挂高亮。
+    final index = _hoveredIndex;
+    if (index != null && index >= widget.slices.length) {
+      _hoveredIndex = null;
+      _hoverPos = null;
+    }
+  }
 
   /// 环带厚度占外径的比例。
   static const double _ringRatio = 0.26;
@@ -138,8 +156,6 @@ class _SharePieChartState extends State<SharePieChart> {
         final outer = available / 2 * _outerRatio;
         final radius = outer * _ringRatio;
         final centerSpace = outer - radius;
-        // 环带中线半径：标签画在这条弧上，弦长据此计算。
-        final midRadius = centerSpace + radius / 2;
 
         // 逐片算扫角，供标签按弦长判定是否放得下。
         final sections = <PieChartSectionData>[
@@ -150,7 +166,6 @@ class _SharePieChartState extends State<SharePieChart> {
               index: i,
               ratio: slices[i].$3.inMilliseconds / total,
               radius: radius,
-              midRadius: midRadius,
               centerRadius: centerSpace,
               sweepDegrees: 360.0 * slices[i].$3.inMilliseconds / total,
             ),
@@ -169,7 +184,7 @@ class _SharePieChartState extends State<SharePieChart> {
           clipBehavior: Clip.none,
           children: [
             chart,
-            if (_hoveredIndex != null)
+            if (_hoveredIndex != null && _hoveredIndex! < slices.length)
               _hoverLabel(context, c, dark),
           ],
         );
@@ -186,7 +201,6 @@ class _SharePieChartState extends State<SharePieChart> {
     required int index,
     required double ratio,
     required double radius,
-    required double midRadius,
     required double centerRadius,
     required double sweepDegrees,
   }) {
@@ -241,7 +255,11 @@ class _SharePieChartState extends State<SharePieChart> {
 
   /// 悬浮标签：画在环的左右侧（同柱图交互）。
   Widget _hoverLabel(BuildContext context, BoxConstraints c, bool dark) {
-    final s = slices[_hoveredIndex!];
+    final index = _hoveredIndex;
+    if (index == null || index < 0 || index >= slices.length) {
+      return const SizedBox.shrink();
+    }
+    final s = slices[index];
     final total = slices.fold<int>(0, (m, x) => m + x.$3.inMilliseconds);
     final pct = total == 0
         ? '0%'
@@ -277,7 +295,8 @@ class _SharePieChartState extends State<SharePieChart> {
             ),
           ),
           child: Text(
-            '${s.$1}\n${formatDurationCn(s.$3)} · $pct',
+            '${s.$1}\n${formatDuration(s.$3, hourUnit: widget.hourUnit, minuteUnit: widget.minuteUnit)}'
+            ' · $pct',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

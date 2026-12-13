@@ -530,6 +530,9 @@ class LanSyncServer {
     final builder = BytesBuilder(copy: false);
     var total = 0;
     var tooLarge = false;
+    // 超限后最多再排空的字节数（有界）：让客户端能把请求发完并读到干净的
+    // 413 响应，同时不给攻击者无上限占用的机会。
+    var drainBudget = maxBytes;
     // 双重超时防护（覆盖两种拖死场景）：
     // - Stream.timeout：**空闲超时**——连接静默不发数据时按 idle 触发；
     // - 绝对期限：每 chunk 检查 `_clock()`——慢速零碎发包（每 29s 一字节）逃过
@@ -540,10 +543,20 @@ class LanSyncServer {
         throw TimeoutException('请求体读取超时', _readBodyTimeout);
       }
       total += chunk.length;
+      if (tooLarge) {
+        // **有界排空（r 修复）**：此前无上限 continue 读完全部 body（直到客户端
+        // 结束或 30s），攻击者可向 /pair 送任意大 body 持续占用带宽/连接。
+        // 改为只排空有限预算，超出即中断——既保证正常客户端收到 413（而非被
+        // 直接 RST 导致 HttpException），又封住无上限占用。
+        drainBudget -= chunk.length;
+        if (drainBudget < 0) throw const _PayloadTooLarge();
+        continue;
+      }
       if (total > maxBytes) {
         tooLarge = true;
+        drainBudget = maxBytes; // 重置为有界排空预算
+        continue;
       }
-      if (tooLarge) continue; // 超限后继续排空剩余 body（防客户端写入被 RST）
       builder.add(chunk);
     }
     if (tooLarge) {

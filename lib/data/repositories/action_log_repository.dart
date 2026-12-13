@@ -79,11 +79,19 @@ class ActionLogRepository with RepositoryMappings {
     try {
       final query = database.select(database.actionLogs)
         ..where((t) => t.updatedAt.isBiggerOrEqualValue(utcString(since)))
-        ..orderBy([(t) => OrderingTerm.asc(t.updatedAt)]);
+        ..orderBy([
+          (t) => OrderingTerm.asc(t.updatedAt),
+          // 次级键：同一 updated_at 的行顺序确定（导出可复现/bundle 校验稳定）。
+          (t) => OrderingTerm.asc(t.id),
+        ]);
       final rows = await query.get();
       return AppSuccess(rows.map(actionLogFromRow).toList());
     } catch (e) {
-      return AppFailure('增量查询操作日志失败：$e');
+      // **不拼接 $e（与 replaceIfRemoteNewer 口径一致）**：本方法是同步链路
+      // 入口，cloud_sync_engine 直接 `.requireValue()`——其 StateError 会把
+      // 原始异常带到 statusStore.lastError 面向用户展示，内嵌 SQL/驱动细节。
+      stderr.writeln('[action-log] 增量查询失败：$e');
+      return const AppFailure('增量查询操作日志失败');
     }
   }
 
@@ -125,19 +133,31 @@ class ActionLogRepository with RepositoryMappings {
   Future<AppResult<List<ActionLog>>> allLogs() async {
     try {
       final query = database.select(database.actionLogs)
-        ..orderBy([(t) => OrderingTerm.asc(t.updatedAt)]);
+        ..orderBy([
+          (t) => OrderingTerm.asc(t.updatedAt),
+          // 次级键：同 updated_at 时顺序确定（导出可复现）。
+          (t) => OrderingTerm.asc(t.id),
+        ]);
       final rows = await query.get();
       return AppSuccess(rows.map(actionLogFromRow).toList());
     } catch (e) {
-      return AppFailure('查询全部操作日志失败：$e');
+      stderr.writeln('[action-log] 查询全部日志失败：$e');
+      return const AppFailure('查询全部操作日志失败');
     }
   }
 
   /// 指定活动/条目最近一条日志（时间线上下文定位）。
+  ///
+  /// **至少须提供一个过滤条件**：两者都 null 时查询不附加任何用户条件，
+  /// 会静默退化为"全局最近一条日志"，与"指定活动/条目"的语义不符——
+  /// 调用方漏传参数时会拿到看似成功但含义错误的结果。
   Future<AppResult<ActionLog?>> latestFor({
     String? activityId,
     String? entryId,
   }) async {
+    if (activityId == null && entryId == null) {
+      return const AppFailure('latestFor 需要 activityId 或 entryId');
+    }
     try {
       final query = database.select(database.actionLogs)
         ..orderBy([

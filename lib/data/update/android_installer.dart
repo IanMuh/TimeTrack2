@@ -142,14 +142,16 @@ class AndroidInstaller {
     if (check is AppFailure<void>) {
       return AppFailure(check.message);
     }
-    final fileParent = File(
-      apkFilePath,
-    ).parent.absolute.path.replaceAll(r'\', '/');
+    // **不做 `\` → `/` 替换（r 修复）**：本安装器只在 Android（POSIX）上运行，
+    // 反斜杠是合法的**文件名字符**而非分隔符——替换会让含 `\` 的文件名被
+    // 误当成子目录，路径比对得出错误结论。仅依赖 package:path 的绝对路径
+    // 形态（Android 恒用 `/`）。
+    final fileParent = File(apkFilePath).parent.absolute.path;
     // **尾分隔符归一化（r22）**：`Directory(cacheRoot).absolute.path` 在 cacheRoot
     // 以 `/` 结尾时保留尾斜杠（package:path normalize 保留尾部），而
     // File.parent.absolute.path 末尾不带——严格相等下带尾斜杠传入会被误拒。
     // 根目录为 `/` 时（长度 1）不裁剪。
-    var root = Directory(cacheRoot).absolute.path.replaceAll(r'\', '/');
+    var root = Directory(cacheRoot).absolute.path;
     if (root.length > 1 && root.endsWith('/')) {
       root = root.substring(0, root.length - 1);
     }

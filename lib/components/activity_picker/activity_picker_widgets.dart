@@ -138,9 +138,9 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
     final ok = await showAppConfirmationDialog(
       context,
       title: l10n.deleteCategoryTitle,
-      message: l10n.categoryDeleteHint
-          .replaceAll('N', '$descendants')
-          .replaceAll('M', '$affected'),
+      // 命名占位符（不再对本地化字符串做 'N'/'M' 字符替换——原实现的
+      // 第二个 replaceAll('M') 恒不命中，两处数字永远相同）。
+      message: l10n.categoryDeleteHint(descendants, affected),
       confirmLabel: l10n.delete,
       isDestructive: true,
     );

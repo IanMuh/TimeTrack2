@@ -101,6 +101,15 @@ class AppSlider extends StatelessWidget {
   final String? valueText;
   final bool disabled;
 
+  /// 命中区高度（含触控留白；轨道本身仅 6px）。
+  static const double _hitHeight = 28;
+
+  /// 轨道粗细。
+  static const double _trackHeight = 6;
+
+  /// 滑块圆钮直径。
+  static const double _thumbSize = 16;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -118,7 +127,7 @@ class AppSlider extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          height: 28,
+          height: _hitHeight,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final width = constraints.maxWidth;
@@ -131,48 +140,57 @@ class AppSlider extends StatelessWidget {
                   opacity: disabled ? 0.5 : 1,
                   child: Stack(
                     alignment: Alignment.centerLeft,
+                    // 圆钮向右平移半个身位（圆心对齐进度点），会超出 Stack 边缘
+                    // ——默认 Clip.hardEdge 会裁掉右半，改 none。
+                    clipBehavior: Clip.none,
                     children: [
                       // 轨道
                       Container(
-                        height: 6,
+                        height: _trackHeight,
                         decoration: BoxDecoration(
                           color: scheme.outlineVariant.withValues(alpha: 0.6),
                           borderRadius: BorderRadius.circular(3),
                         ),
                       ),
-                      // 进展段 + 圆钮（按占比定位；圆钮在段右缘，向渲染侧
-                      // 平移半个身位使其圆心对齐进度点——Transform 不参与
-                      // 布局约束，避免负 margin 断言）。
+                      // 进展段（纯色条，不承载圆钮——FractionallySizedBox 会把
+                      // tight 宽度传给子树，fraction 很小时 16px 圆钮被压扁、
+                      // fraction=0 时完全不可见）。
                       FractionallySizedBox(
                         widthFactor: fraction,
                         child: Container(
-                          height: 6,
+                          height: _trackHeight,
                           decoration: BoxDecoration(
                             color: scheme.primary,
                             borderRadius: BorderRadius.circular(3),
                           ),
-                          alignment: Alignment.centerRight,
-                          child: Transform.translate(
-                            offset: const Offset(8, 0),
-                            child: Container(
-                              width: 16,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: scheme.outlineVariant,
-                                  width: 1,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x33000000),
-                                    blurRadius: 3,
-                                    offset: Offset(0, 1),
-                                  ),
-                                ],
-                              ),
+                        ),
+                      ),
+                      // 圆钮在 Stack 顶层按几何位置定位：left = 轨道宽 × fraction
+                      // − 半身位，圆心始终落在进度点上且不被压扁。
+                      // **垂直居中按 28px 命中区算**（不是 6px 轨道）：Stack 被
+                      // 外层 SizedBox(height: 28) tight 约束到 28px 高，6px 轨道
+                      // 由 alignment 居中在 y=11..17；圆钮须同在该区域内居中。
+                      Positioned(
+                        left: (width * fraction - _thumbSize / 2)
+                            .clamp(0.0, (width - _thumbSize).clamp(0.0, double.infinity)),
+                        top: (_hitHeight - _thumbSize) / 2,
+                        child: Container(
+                          width: _thumbSize,
+                          height: _thumbSize,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: scheme.outlineVariant,
+                              width: 1,
                             ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
                           ),
                         ),
                       ),

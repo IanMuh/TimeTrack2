@@ -221,6 +221,9 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
   };
   String? _error;
 
+  /// 提交中标志：await 期间禁用按钮，防连点重复创建活动/重复写链接。
+  bool _submitting = false;
+
   @override
   void dispose() {
     _name.dispose();
@@ -228,7 +231,17 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return; // 防重入：await 期间按钮仍可点，连点会重复写入
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _submitting = true);
+    try {
+      await _submitInner();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submitInner() async {
     final events = widget.events;
     final activity = widget.activity;
     final bool ok;
@@ -389,7 +402,7 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
           child: Text(l10n.cancel),
         ),
         FilledButton(
-          onPressed: _submit,
+          onPressed: _submitting ? null : _submit,
           child: Text(widget.activity == null ? l10n.create : l10n.save),
         ),
       ],

@@ -122,12 +122,14 @@ Map<String, Object?> errorEnvelope(LanSyncErrorCode code, String message) {
 /// 这是跨版本兼容的取舍）。
 ///
 /// 同时校验顶层必须是 JSON 对象（防"非包络"响应被误当成功）。
-Map<String, Object?> parseEnvelope(Object? decoded) {
+Map<String, Object?> parseEnvelope(Object? decoded, {int? httpStatusCode}) {
   if (decoded is! Map<String, Object?>) {
-    throw const LanSyncException(
-      LanSyncErrorCode.invalidRequest,
+    // 非 JSON 对象属**服务端/代理异常**（网关错误页、截断响应），不是客户端
+    // 请求非法——归 invalidRequest/400 会把服务端故障误报为调用方错误。
+    throw LanSyncException(
+      LanSyncErrorCode.serverError,
       'LAN 主机响应不是 JSON 对象',
-      statusCode: HttpStatus.badRequest,
+      statusCode: httpStatusCode ?? HttpStatus.badGateway,
     );
   }
   if (decoded['ok'] == true) return decoded;
@@ -136,10 +138,24 @@ Map<String, Object?> parseEnvelope(Object? decoded) {
       ? error['message'] as String
       : 'LAN 主机返回错误';
   final rawCode = error is Map<String, Object?> ? error['code'] : null;
-  final code = rawCode is String
-      ? LanSyncErrorCode.fromWireValue(rawCode)
-      : LanSyncErrorCode.serverError;
-  throw LanSyncException(code, message, statusCode: httpStatusFor(code));
+  if (rawCode is! String) {
+    throw LanSyncException(
+      LanSyncErrorCode.serverError,
+      message,
+      // 无错误码时保留真实 HTTP 状态（401/429 语义不丢失）。
+      statusCode: httpStatusCode ?? HttpStatus.internalServerError,
+    );
+  }
+  final wireCode = LanSyncErrorCode.fromWireValue(rawCode);
+  throw LanSyncException(
+    wireCode,
+    message,
+    // **未知错误码保留原状态码**：跨版本新增错误码时回退 serverError 语义，
+    // 但仍让调用方看到真实的 401（需重新配对）/429（退避）状态。
+    statusCode: wireCode == LanSyncErrorCode.serverError && httpStatusCode != null
+        ? httpStatusCode
+        : httpStatusFor(wireCode),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +207,15 @@ bool isPrivateNetworkHost(String host) {
 }
 
 /// IPv4 四段私网判定（回环/链路本地/10/8/172.16-31/12/192.168/16 均视为私网）。
+///
+/// **云元数据地址显式拒绝**：`169.254.169.254` 是 AWS/GCP/Azure/阿里云通用的
+/// 实例元数据服务地址——LAN 同步请求会携带 Bearer token 与全量同步包，若用户
+/// 被诱导把它填成"主机"，等于把凭据与全部数据外发到云平台元数据端点（SSRF）。
+/// `100.100.100.200` 是阿里云元数据地址，同理拒绝。
 bool _isPrivateIpv4(int a, int b, int c, int d) {
+  // 云元数据服务地址：优先于链路本地判定（169.254.0.0/16 的子集）。
+  if (a == 169 && b == 254 && c == 169 && d == 254) return false;
+  if (a == 100 && b == 100 && c == 100 && d == 200) return false;
   if (a == 10) return true; // 10.0.0.0/8
   if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a == 192 && b == 168) return true; // 192.168.0.0/16
@@ -249,7 +273,13 @@ bool _isPrivateIpv4(int a, int b, int c, int d) {
     if (index >= 0 && (endIndex < 0 || index < endIndex)) endIndex = index;
   }
   if (endIndex >= 0) text = text.substring(0, endIndex);
+  // **统一 trim + 拒绝空白/控制字符（r 修复）**：剥离 scheme 后若不 trim，
+  // `http:// 192.168.1.5` 会得到 `" 192.168.1.5"`——`isPrivateNetworkHost`
+  // 校验时 trim 后放行，但实际连接可能使用未 trim 的原始 host，导致
+  // "校验的值"与"连接的目标"不一致。控制字符还可能污染 MethodChannel/日志。
+  text = text.trim();
   if (text.isEmpty) return null; // 剥离 scheme/路径/query 后变空 → 非法
+  if (RegExp(r'[\x00-\x20\x7f]').hasMatch(text)) return null;
   // userinfo（user:pass@host）不是合法主机结构：明确拒绝，防被当作裸 IPv6
   // 整体主机而绕过校验。
   if (text.contains('@')) return null;
@@ -276,7 +306,15 @@ bool _isPrivateIpv4(int a, int b, int c, int d) {
     if (host.isEmpty) return null;
     return port == null ? null : (host, port);
   }
-  if (colonCount > 1) return (text, null); // 裸 IPv6 整体为主机
+  if (colonCount > 1) {
+    // **裸 IPv6 语法校验（r 修复）**：原实现把任何 ≥2 冒号的输入直接当 IPv6
+    // 返回——`192.168.1.5:80:90`、`abc:192.168.1.5:9000` 等结构非法串会通过
+    // （后者字符集全为十六进制/点号，还能绕过上方的非 http scheme 拒绝）。
+    // 用 InternetAddress.tryParse 校验，且必须是 IPv6。
+    final parsed = InternetAddress.tryParse(text);
+    if (parsed == null || parsed.type != InternetAddressType.IPv6) return null;
+    return (text, null);
+  }
   return (text, null);
 }
 

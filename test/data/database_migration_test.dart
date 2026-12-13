@@ -341,6 +341,255 @@ void main() {
     }
   });
 
+  test('存量库旧列序同步索引：重开后被修正为 (updated_at, user_id)', () async {
+    // 本次唯一新增的索引行为：已用旧列序 `(user_id, updated_at)` 建过的
+    // idx_<table>_sync，在重开时被比对发现列序不符并重建。若不测，未来把
+    // 列序比对删掉/改回 IF NOT EXISTS，测试不会失败。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxorder');
+    final file = File('${dir.path}/idxorder.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        // 改回旧列序（模拟上一轮构建/已发布版本建过的索引）。
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries (user_id, updated_at)',
+        );
+        final cols = raw
+            .select(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .map((r) => r['name'] as String)
+            .toList();
+        expect(cols, ['user_id', 'updated_at'], reason: '前置：旧列序已建立');
+      } finally {
+        raw.close();
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final cols = await reopened
+            .customSelect(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .get();
+        expect(
+          cols.map((r) => r.data['name']).toList(),
+          ['updated_at', 'user_id'],
+          reason: '重开后旧列序索引应被重建为 (updated_at, user_id)',
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
+  test('表达式索引（pragma_index_info.name 为 NULL）：重开不抛错且被重建', () async {
+    // 本方法在 beforeOpen 中执行——表达式索引的 pragma_index_info.name 为
+    // NULL，若用 `as String` 强转会抛 TypeError 使整库打不开。本用例锁定
+    // `as String? ?? ''` 的兜底（改回 `as String` 时本用例失败）。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxexpr');
+    final file = File('${dir.path}/idxexpr.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        // 表达式索引：pragma_index_info.name 返回 NULL。
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries(lower(user_id))',
+        );
+      } finally {
+        raw.close();
+      }
+
+      // 重开：不得抛错（NULL 强转会在此崩溃），且索引被重建为期望列序。
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final cols = await reopened
+            .customSelect(
+              "SELECT name FROM pragma_index_info('idx_time_entries_sync') "
+              'ORDER BY seqno',
+            )
+            .get();
+        expect(
+          cols.map((r) => r.data['name']).toList(),
+          ['updated_at', 'user_id'],
+          reason: '表达式索引被识别为列序不符并重建（不因 NULL 强转崩溃）',
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
+  test('列序已一致的同步索引：重开时零成本跳过（不被重建）', () async {
+    // 本用例锁定"跳过路径"：把实现退回无条件 DROP+CREATE（上一轮那个 high）
+    // 时，索引会被重建 → sqlite_master.sql 的书写形态被改写 → 断言失败。
+    final dir = Directory.systemTemp.createTempSync('timetrack-idxskip');
+    final file = File('${dir.path}/idxskip.sqlite');
+    try {
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      // 用"列序相同、书写无空格"的 DDL 手工建索引——ensureIndex 生成的是
+      // 带空格的 '... (updated_at, user_id)'，故文本差异可判定是否重建。
+      final raw = sqlite3.open(file.path);
+      try {
+        raw.execute('DROP INDEX IF EXISTS idx_time_entries_sync');
+        raw.execute(
+          'CREATE INDEX idx_time_entries_sync '
+          'ON time_entries(updated_at,user_id)',
+        );
+      } finally {
+        raw.close();
+      }
+
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final sql = (await reopened
+                .customSelect(
+                  "SELECT sql FROM sqlite_master WHERE type='index' "
+                  "AND name='idx_time_entries_sync'",
+                )
+                .getSingle())
+            .data['sql'] as String;
+        expect(sql, contains('updated_at,user_id'),
+            reason: '列序一致时不得重建（重建会改写 DDL 文本，等于每次启动全表建索引）');
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
+  test('v3 迁移幂等：user_version 回退到 2 但列已存在时重开不抛 duplicate column',
+      () async {
+    // 本次修复的场景：v3 分支的 6 条手工 ALTER 原先没有存在性检查——一旦
+    // 该分支在"列已加、schemaVersion 未提交"或手工修库后重跑，会因
+    // `duplicate column name` 抛错使 beforeOpen 中断、**应用启动失败**。
+    final dir = Directory.systemTemp.createTempSync('timetrack-migrate-v3idem');
+    final file = File('${dir.path}/v3idem.sqlite');
+    try {
+      // 建一个完整的 v5 库（含全部列）。
+      final seeded = AppDatabase(NativeDatabase(file));
+      await seeded.customSelect('SELECT 1').get();
+      await seeded.close();
+
+      final raw = sqlite3.open(file.path);
+      try {
+        // **补齐 v3 分支要加的 6 列（含历史列名 use_24_hour_format）**：
+        // v5 库里 v4 已把 use_24_hour_format 改名为 use24_hour_format，若只
+        // 回退版本号，from<3 分支会**新增** use_24_hour_format（不是"列已
+        // 存在"路径），测不到本次修复的场景。这里显式补回旧列名，使 6 列
+        // 全部存在。
+        raw.execute(
+          "ALTER TABLE profile_settings ADD COLUMN use_24_hour_format "
+          'BOOLEAN NOT NULL DEFAULT 1',
+        );
+        // 把版本回退到 2 —— 此时 onUpgrade 会重跑 from<3，而 6 列都已存在。
+        raw.execute('PRAGMA user_version = 2');
+        // 前置断言：确认 6 列确实都在（否则本用例退化为"部分新增"路径）。
+        final before = raw
+            .select("SELECT name FROM pragma_table_info('profile_settings')")
+            .map((r) => r['name'] as String)
+            .toSet();
+        expect(
+          before,
+          containsAll([
+            'theme_mode',
+            'week_start_day',
+            'use_24_hour_format',
+            'default_record_minutes',
+            'quick_reminder_enabled',
+            'background_tracking_enabled',
+          ]),
+          reason: '前置条件：6 列必须都已存在（否则测不到幂等路径）',
+        );
+      } finally {
+        raw.close();
+      }
+
+      // 重开：迁移必须幂等通过，且 user_version 推进到最新版本。
+      final reopened = AppDatabase(NativeDatabase(file));
+      try {
+        await reopened.customSelect('SELECT 1').get();
+        final version = (await reopened
+                .customSelect('PRAGMA user_version')
+                .get())
+            .first
+            .data['user_version'];
+        expect(version, reopened.schemaVersion,
+            reason: '幂等重跑后版本必须推进到最新（不因 duplicate column 中断）');
+        // 列仍在（未被破坏）。
+        final cols = await reopened
+            .customSelect("SELECT name FROM pragma_table_info('profile_settings')")
+            .get();
+        final names = cols.map((r) => r.data['name']).toSet();
+        expect(names, containsAll([
+          'theme_mode',
+          'week_start_day',
+          'use24_hour_format',
+          'default_record_minutes',
+          'quick_reminder_enabled',
+          'background_tracking_enabled',
+        ]));
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          dir.deleteSync(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  });
+
   test('v3 错误列名存量库：v4 迁移原地修复 use24_hour_format 且设置可写', () async {
     // **真实故障场景（用户反馈“无法使用暗色模式”）**：v3 迁移把
     // use24HourFormat 手写成 use_24_hour_format，已升级到 v3 的库因此每次

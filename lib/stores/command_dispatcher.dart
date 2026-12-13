@@ -16,7 +16,9 @@ import 'package:uuid/uuid.dart';
 import '../data/database/app_database.dart' hide ProfileSettings;
 import '../data/interop/file_interop_service.dart';
 import '../data/repositories/activity_repository.dart';
+import '../constants/commands/command_definitions.dart';
 import '../viewmodels/activity.dart';
+import '../viewmodels/commands/command_definition.dart';
 import '../utils/result.dart';
 import '../viewmodels/commands/command_invocation.dart';
 import '../viewmodels/tracking_rule.dart';
@@ -80,6 +82,18 @@ class CommandDispatcher {
   }
 
   Future<CommandResult> _route(CommandInvocation invocation) async {
+    // **位置参数预校验（统一口径）**：各分支直接 `args.first`，args 为空时抛
+    // StateError 被 dispatch 兜底成「指令执行异常：StateError」——AI/深链
+    // 调用方拿不到「缺少活动名/条目 id」这类可操作原因。此处按指令定义表的
+    // minPositionalArgs 统一校验（定义表是唯一权威，避免逐分支手写遗漏）。
+    final definition = _definitionByName(invocation.name);
+    if (definition != null &&
+        invocation.args.length < definition.minPositionalArgs) {
+      return CommandFailure(
+        '指令 ${definition.name} 需要 ${definition.minPositionalArgs} 个位置参数'
+        '（${definition.description}）',
+      );
+    }
     switch (invocation.name) {
       // ---- 计时核心 ----
       case 'switch':
@@ -219,18 +233,22 @@ class CommandDispatcher {
         );
         return _fromAppResult(result, successMessage: '导出完成');
       case 'import':
+        // 契约：位置参数与 --path 二选一，同时给出报错（与 export 对称）。
+        if (invocation.args.isNotEmpty &&
+            invocation.options.containsKey('path')) {
+          return const CommandFailure('导入路径二选一：位置参数或 --path，不可同时给出');
+        }
         final path = invocation.options['path'] ??
             (invocation.args.isEmpty ? null : invocation.args.first);
-        if (path == null) {
-          return const CommandFailure('导入需要 <路径> 或 --path=<路径>');
-        }
+        // path 为 null 时进入服务层文件选择对话框（UI 无参调用 `import` 即此路径）。
+        // 不可在此提前返回 CommandFailure——那会让导入按钮永久不可用。
         final result = await fileInterop.import(path: path);
         if (result.isSuccess) {
           // **dataRevision 三类来源收口（模块 3d③）**：import 合并改动本地
           // 数据——bump 使派生缓存失效刷新（不变式 9）。
           _dataRevision.bump();
         }
-        return _fromAppResult(result, successMessage: '导入完成');
+        return _fromAppResultData(result, successMessage: '导入完成');
 
       // ---- 更新 ----
       case 'update_check':
@@ -416,7 +434,19 @@ class CommandDispatcher {
         var resolvedEnd = _onDay(existing.startAt, parsedEnd);
         if (!resolvedEnd.isAfter(baseStart)) {
           // 相等不进位（+1 天启发只服务"早于起点"的跨零点方向）。
-          if (resolvedEnd.isAtSameMomentAs(baseStart)) {
+          //
+          // **按分钟比较（r 修复）**：baseStart 可能来自 `--start=now`（含秒/
+          // 微秒）或历史条目（含秒），而 resolvedEnd 由 HH:MM 构造、秒恒为 0。
+          // 例如 10:30:45 起点配 `--end=10:30`，`isAtSameMomentAs` 为 false，
+          // 会静默走进"+1 天"分支生成近 24 小时的条目。
+          final baseStartMinute = DateTime(
+            baseStart.year,
+            baseStart.month,
+            baseStart.day,
+            baseStart.hour,
+            baseStart.minute,
+          );
+          if (resolvedEnd.isAtSameMomentAs(baseStartMinute)) {
             return const CommandFailure('结束时刻必须晚于开始时刻');
           }
           resolvedEnd = resolvedEnd.add(const Duration(days: 1));
@@ -488,7 +518,9 @@ class CommandDispatcher {
         minute < 0 || minute > 59) {
       return null;
     }
-    final now = DateTime.now();
+    // 用注入时钟（非 DateTime.now）：跨日/测试回放时须与壳层/测试同源，
+    // 否则 --at/--start/--end 会锚定到错误日期。
+    final now = _now();
     return DateTime(now.year, now.month, now.day, hour, minute);
   }
 
@@ -515,6 +547,14 @@ class CommandDispatcher {
   }
 
   /// 通用 AppResult → CommandResult（成功带 message，失败带原因）。
+  /// 按名称/别名查指令定义（位置参数预校验用；未注册返回 null）。
+  static CommandDefinition? _definitionByName(String name) {
+    for (final def in commandDefinitions) {
+      if (def.name == name || def.aliases.contains(name)) return def;
+    }
+    return null;
+  }
+
   CommandResult _fromAppResult(
     AppResult<dynamic> result, {
     required String successMessage,

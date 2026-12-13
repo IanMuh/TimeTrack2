@@ -194,8 +194,12 @@ class WindowsForegroundDetector implements ForegroundDetector {
 
     final buf = calloc<Uint16>(length + 1);
     try {
-      win32.getWindowText(hwnd, buf, length + 1);
-      return buf.cast<Utf16>().toDartString(length: length);
+      // **以实际拷贝字符数为准**：两次调用之间标题可能变短/被清空（返回 0），
+      // 此时缓冲区剩余部分全是 calloc 的 NUL——按先前的 length 读取会得到
+      // 一段 '\x00\x00…' 字符串，被当作真实标题写进缓存并用来建规则。
+      final copied = win32.getWindowText(hwnd, buf, length + 1);
+      if (copied <= 0) return '';
+      return buf.cast<Utf16>().toDartString(length: copied);
     } on Error {
       // ignore: avoid_print
       print('[foreground] 窗口标题查询异常');

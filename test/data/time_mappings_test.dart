@@ -38,19 +38,17 @@ void main() {
     });
 
     test('本地→UTC 转换：显式断言固定 6 位期望串（不依赖环境时区）', () {
-      // 本地时刻 9:00:00.123456 → 编码为对应 UTC 时刻的固定 6 位串。
-      // 断言由 original.toUtc() 的分量构造，避免 UTC 时区环境掩盖 toUtc 回归。
-      final original = DateTime(2026, 8, 10, 9, 0, 0, 123, 456); // 本地时区
-      final utc = original.toUtc();
-      final expected = '${utc.year.toString().padLeft(4, '0')}-'
-          '${utc.month.toString().padLeft(2, '0')}-'
-          '${utc.day.toString().padLeft(2, '0')}T'
-          '${utc.hour.toString().padLeft(2, '0')}:'
-          '${utc.minute.toString().padLeft(2, '0')}:'
-          '${utc.second.toString().padLeft(2, '0')}.'
-          // ISO 小数 = 毫秒(3位) + 微秒(3位) 拼接（如 123ms + 456µs → 123456）
-          '${(utc.millisecond * 1000 + utc.microsecond).toString().padLeft(6, '0')}Z';
-      expect(m.utcString(original), expected);
+      // **确定性输入**：带显式 +08:00 偏移构造，期望值写成字面量。
+      // 原实现用本地 DateTime + `original.toUtc()` 分量拼期望串——与被测逻辑
+      // 同源（自证），且当 CI/开发机 TZ 恰为 UTC 时会退化为恒真断言
+      //（漏掉 toUtc 也照样通过）。
+      final original = DateTime.parse('2026-08-10T09:00:00.123456+08:00');
+      expect(m.utcString(original), '2026-08-10T01:00:00.123456Z');
+      // 反向对照：非 UTC 偏移确实被归一化（UTC 环境下原断言无法区分）。
+      expect(
+        m.utcString(DateTime.parse('2026-08-10T23:30:00.000001-05:00')),
+        '2026-08-11T04:30:00.000001Z',
+      );
     });
 
     test('round-trip：utcString → readUtc 绝对时刻不变', () {

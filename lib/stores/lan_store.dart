@@ -88,22 +88,43 @@ class LanStore {
 
   /// 读取/生成设备标识（app_metadata.device_id；与 CommandDispatcher 同一
   /// 模式——清除数据保留该键，跨清除稳定）。
-  Future<String> _requireDeviceId() async {
+  ///
+  /// **并发安全（r 修复）**：原实现是 select-then-insert 竞态——首次并发
+  /// 调用（如 startHost 与 export 同时触发）都查不到行、各自生成 UUID，
+  /// 后写覆盖先写，导致内存使用的 id 与库中最终值不一致（LAN 配对/条目
+  /// device_id 分叉）。改为复用同一个在途 Future + 事务内 select/insert。
+  Future<String> _requireDeviceId() {
     final existing = _deviceId;
-    if (existing != null) return existing;
-    final query = database.select(database.appMetadata)
-      ..where((t) => t.key.equals(AppMetadataKeys.deviceId));
-    final row = await query.getSingleOrNull();
-    if (row != null) {
-      _deviceId = row.value;
-      return row.value;
+    if (existing != null) return Future.value(existing);
+    return _deviceIdFuture ??= _loadOrCreateDeviceId();
+  }
+
+  Future<String>? _deviceIdFuture;
+
+  Future<String> _loadOrCreateDeviceId() async {
+    try {
+      return await database.transaction(() async {
+        final query = database.select(database.appMetadata)
+          ..where((t) => t.key.equals(AppMetadataKeys.deviceId));
+        final row = await query.getSingleOrNull();
+        if (row != null) {
+          _deviceId = row.value;
+          return row.value;
+        }
+        final id = const Uuid().v4();
+        await database.into(database.appMetadata).insertOnConflictUpdate(
+              AppMetadataCompanion.insert(
+                key: AppMetadataKeys.deviceId,
+                value: id,
+              ),
+            );
+        _deviceId = id;
+        return id;
+      });
+    } finally {
+      // 无论成功失败都释放：下次调用重新尝试（失败不应永久缓存）。
+      _deviceIdFuture = null;
     }
-    final id = const Uuid().v4();
-    await database.into(database.appMetadata).insertOnConflictUpdate(
-          AppMetadataCompanion.insert(key: AppMetadataKeys.deviceId, value: id),
-        );
-    _deviceId = id;
-    return id;
   }
 
   /// 以真实设备 id 确保主机实例存在（首次启动时重建——构造期无 id 可注入）。
@@ -150,7 +171,13 @@ class LanStore {
       final server = await _requireServer();
       if (_disposed) return;
       final result = await server.start();
-      if (_disposed) return;
+      // **dispose 早于 start 完成：主动关闭已绑定的监听（r 修复）**。
+      // 否则 dispose 里看到 isRunning==false 不会停止，随后这里直接 return，
+      // 已成功绑定的 HttpServer 永远不会被关闭（进程内残留监听 + 端口占用）。
+      if (_disposed) {
+        await server.stop();
+        return;
+      }
       if (result case AppFailure<int> failure) {
         _lastError = failure.message;
         onChanged?.call();
@@ -161,6 +188,11 @@ class LanStore {
       _pairingCode = server.generatePairingCode(deviceId: server.sourceDeviceId);
       _hostPort = port;
       onChanged?.call();
+    } catch (e) {
+      // 契约外异常（_requireServer 的 DB 读取、server.start 内部错误）：
+      // 必须落 _lastError，否则 UI 只看到 busy 结束而没有任何错误提示。
+      _lastError = '启动主机失败：${e.runtimeType}';
+      if (!_disposed) onChanged?.call();
     } finally {
       _hostBusy = false;
       if (!_disposed) onChanged?.call();
@@ -174,12 +206,14 @@ class LanStore {
     onChanged?.call();
     try {
       await _server?.stop();
-      if (_disposed) return;
+    } catch (e) {
+      // stop 抛错不影响本地状态清理（server 已不可用，配对码/端口必须失效）。
+      _lastError = '停止主机失败：${e.runtimeType}';
+    } finally {
+      // **状态清理放 finally（r 修复）**：异常路径同样要清 _pairingCode/
+      // _hostPort，否则 UI 会继续展示已失效的配对码与端口。
       _pairingCode = null;
       _hostPort = null;
-      _lastError = null;
-      onChanged?.call();
-    } finally {
       _hostBusy = false;
       if (!_disposed) onChanged?.call();
     }

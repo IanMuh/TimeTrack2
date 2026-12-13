@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../components/activity_color_dot.dart';
 import '../components/controls.dart' show AppCheckbox;
 import '../components/tnum_text.dart';
+import '../constants/theme_tokens.dart' show ActivityPalette;
 import '../viewmodels/selection_tree.dart';
 
 /// 「分类与事项」选择树（无业务状态，选中集合与回调由调用方注入）。
@@ -24,6 +25,8 @@ class SelectionTree extends StatelessWidget {
     required this.onNone,
     required this.allLabel,
     required this.noneLabel,
+    required this.hourUnit,
+    required this.minuteUnit,
     this.fillHeight = false,
     this.maxHeight = 320,
     this.hint,
@@ -41,6 +44,10 @@ class SelectionTree extends StatelessWidget {
   final VoidCallback onNone;
   final String allLabel;
   final String noneLabel;
+
+  /// 时长单位词（由调用方从 ARB 注入，保证中英一致）。
+  final String hourUnit;
+  final String minuteUnit;
 
   /// true = 外层已定高，列表用 Expanded 吃满剩余高度（表头固定）；
   /// false = 高度不受限，列表区退回 [maxHeight] 上限的独立滚动区。
@@ -67,6 +74,8 @@ class SelectionTree extends StatelessWidget {
               selected: selection.contains(node.key),
               expandable: node.children.isNotEmpty,
               expanded: !collapsed.contains(node.key),
+              hourUnit: hourUnit,
+              minuteUnit: minuteUnit,
               onToggle: () => onToggle(node.key),
               onToggleExpand: () => onToggleExpand(node.key),
             ),
@@ -78,6 +87,8 @@ class SelectionTree extends StatelessWidget {
                   selected: selection.contains(child.key),
                   expandable: false,
                   expanded: false,
+                  hourUnit: hourUnit,
+                  minuteUnit: minuteUnit,
                   onToggle: () => onToggle(child.key),
                   onToggleExpand: () {},
                 ),
@@ -136,12 +147,17 @@ class SelectionTree extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
+          // 卡片底色由外层 Container 的不透明 BoxDecoration 绘制，会盖住
+          // 上层 Scaffold Material 的 ink 层；行内的 InkWell 必须有一层自己的
+          // （透明）Material 才能显示悬停/点击反馈。
           if (fillHeight)
-            Expanded(child: list)
+            Expanded(
+              child: Material(type: MaterialType.transparency, child: list),
+            )
           else
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: maxHeight),
-              child: list,
+              child: Material(type: MaterialType.transparency, child: list),
             ),
           if (hintText != null) ...[
             const SizedBox(height: 6),
@@ -166,6 +182,8 @@ class _SelectionRow extends StatelessWidget {
     required this.selected,
     required this.expandable,
     required this.expanded,
+    required this.hourUnit,
+    required this.minuteUnit,
     required this.onToggle,
     required this.onToggleExpand,
   });
@@ -175,14 +193,17 @@ class _SelectionRow extends StatelessWidget {
   final bool selected;
   final bool expandable;
   final bool expanded;
+  final String hourUnit;
+  final String minuteUnit;
   final VoidCallback onToggle;
   final VoidCallback onToggleExpand;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dot =
-        node.color == null ? const Color(0xffa1a1aa) : Color(node.color!);
+    final dot = node.color == null
+        ? const Color(ActivityPalette.unassigned)
+        : Color(node.color!);
     return InkWell(
       // 有子节点的行：点行 = 展开/收起（勾选走复选框）；叶子行点行 = 切换选中。
       onTap: expandable ? onToggleExpand : onToggle,
@@ -206,10 +227,28 @@ class _SelectionRow extends StatelessWidget {
                     )
                   : null,
             ),
-            AppCheckbox(
-              checked: selected,
-              size: 16,
-              onChanged: (_) => onToggle(),
+            // 复选框只有 16px，而根行点行是展开/收起；套一层 32px 透明热区，
+            // 让触屏/触控板勾选不至于点不中（也不至于滑到展开）。
+            // **必须用 GestureDetector(opaque) 显式接管整块热区**：SizedBox 只
+            // 扩大布局占位，命中测试仍会穿透到外层行 InkWell——点复选框旁的
+            // 空白会触发展开/收起而非勾选，与注释意图正好相反。
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggle,
+                child: Center(
+                  // 点击由外层 GestureDetector 统一接管；内层不传 onChanged
+                  // （传了也是死代码，且一旦去掉 IgnorePointer 会双触发 toggle）。
+                  child: IgnorePointer(
+                    child: AppCheckbox(
+                      checked: selected,
+                      size: 16,
+                    ),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(width: 7),
             ActivityColorDot(dot, size: 9, ringWidth: 0),
@@ -226,7 +265,11 @@ class _SelectionRow extends StatelessWidget {
               ),
             ),
             TnumText(
-              formatDurationCn(node.duration),
+              formatDuration(
+                node.duration,
+                hourUnit: hourUnit,
+                minuteUnit: minuteUnit,
+              ),
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
           ],

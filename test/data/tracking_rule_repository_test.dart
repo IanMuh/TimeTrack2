@@ -181,6 +181,48 @@ void main() {
           reason: 'unknown 匹配类型规则不进同步窗口（正常规则不受影响）');
     });
 
+    test('unknown 匹配类型的**墓碑**仍须参与 LWW（删除永远赢）', () async {
+      final t0 = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      // 本地存活规则。
+      await repo.saveRule(rule(id: 'r-tomb', updatedAt: t0));
+      // 远端：未来版本新增的匹配类型，当前版本反序列化为 unknown —— 但它
+      // 是**墓碑**（远端已删除）。若因 unknown 被整体短路，本地旧行会永久
+      // 存活，破坏"删除永远赢"。
+      final remoteTombstone = TrackingRule(
+        id: 'r-tomb',
+        pattern: 'x',
+        matchKind: TrackingRuleMatchKind.unknown,
+        activityId: 'a1',
+        syncEnabled: true,
+        updatedAt: t0.add(const Duration(minutes: 1)),
+        deletedAt: t0.add(const Duration(minutes: 1)),
+      );
+      final applied = await repo.replaceIfRemoteNewer(remoteTombstone);
+      expect(applied.isSuccess, isTrue, reason: '调用本身须成功（不得静默失败）');
+      final after = await repo.ruleById('r-tomb');
+      expect(after!.isDeleted, isTrue,
+          reason: 'unknown 墓碑必须应用——否则本地旧行永久存活');
+    });
+
+    test('title 匹配类型同样进入同步窗口（rulesSince 的 OR 分支不得漏）', () async {
+      final t0 = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      await repo.saveRule(rule(
+        id: 'r-proc',
+        kind: TrackingRuleMatchKind.process,
+        updatedAt: t0,
+        syncEnabled: true,
+      ));
+      await repo.saveRule(rule(
+        id: 'r-title',
+        kind: TrackingRuleMatchKind.title,
+        updatedAt: t0,
+        syncEnabled: true,
+      ));
+      final result = (await repo.rulesSince(t0)).requireValue();
+      expect(result.map((r) => r.id), containsAll(['r-proc', 'r-title']),
+          reason: 'process 与 title 两类规则都应进入增量窗口');
+    });
+
     test('deleteRule 单调时间（r2）：远端偏未来 updatedAt 不被本地 now 倒退', () async {
       // deleteRule 的 `now.isAfter(current.updatedAt)` 为 false 分支——库内行
       // updatedAt 来自远端偏未来时间戳（设备时钟不同步）、本地 now 早于原值：

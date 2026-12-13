@@ -60,6 +60,16 @@ class TimerChangeApplier implements UndoApplier {
   /// 注入（构造器初始化列表无法引用实例方法）。
   void Function()? onApplied;
 
+  /// 写互斥透传（store 注入）：undo/redo 的恢复写库必须与业务写路径
+  /// （switch/add/split/...）共用同一把锁。
+  ///
+  /// 根因（审查 high）：恢复路径直接调 `restoreEntriesForUndo`，绕过了
+  /// `TimerStore._tryBeginWrite/_writing`。并发场景（用户点撤销同时触发手动
+  /// 切换/后台 tracking 自动 switch）会出现恢复写库与业务写交错、
+  /// `_runningEntry` 缓存与库不一致、单运行不变式被破坏。
+  bool Function()? tryBeginWrite;
+  void Function()? endWrite;
+
   /// 冲突预检（不写库）：按 [expected]（恢复前预期状态）校验当前库状态——
   /// undo 时 expected=after、redo 时 expected=before：
   /// - op.softDelete=false（预期当前为未删态）：行必须存在且未软删；
@@ -94,11 +104,21 @@ class TimerChangeApplier implements UndoApplier {
   @override
   Future<AppResult<void>> apply(Object? target) async {
     if (target case TimerEntryChange change) {
-      final result = await _entries.restoreEntriesForUndo(change.ops);
-      if (result.isSuccess) {
-        onApplied?.call(); // 恢复写库成功：bump dataRevision + 刷新缓存
+      // 与业务写路径共用写锁：恢复期间拒绝并发的 switch/add/split（返回
+      // "操作进行中"而非交错写入），恢复本身也不与在途业务写并行。
+      final begin = tryBeginWrite;
+      if (begin != null && !begin()) {
+        return const AppFailure('操作进行中，请稍后再试（恢复与计时写入冲突）');
       }
-      return result;
+      try {
+        final result = await _entries.restoreEntriesForUndo(change.ops);
+        if (result.isSuccess) {
+          onApplied?.call(); // 恢复写库成功：bump dataRevision + 刷新缓存
+        }
+        return result;
+      } finally {
+        endWrite?.call();
+      }
     }
     return const AppFailure('未知恢复目标类型');
   }
@@ -125,6 +145,15 @@ class TimerStore {
       _afterWrite();
       refresh();
     };
+    // 恢复写库与业务写路径共用同一把写锁（防 undo 期间并发 switch/add/split
+    // 交错写入、破坏单运行不变式）。
+    //
+    // **只用 `_writing` 做互斥，不检查 `_disposed`**：undo 可能在 dispose 前
+    // 已发起（恢复链随后完成是合法语义——onApplied 的 _disposed 分支专门
+    // 支持"仅 bump、不 notify"），若复用 `_tryBeginWrite` 会把这种恢复
+    // 误判为"操作进行中"而拒绝。
+    _applier.tryBeginWrite = _tryBeginRestoreWrite;
+    _applier.endWrite = _endWrite;
     // 时钟 tick：仅运行中才需刷新时长展示（无运行条目时每怠秒通知会让
     // 壳层计时条/计时页空转重建——B3 性能收敛）。
     clock.addChangeListener(_onClockTick);
@@ -207,11 +236,26 @@ class TimerStore {
   /// 刷新运行条目缓存（时钟 tick 或外部数据变更后调用）。
   Future<void> refresh() async {
     if (_disposed) return; // dispose 后静默跳过（防 async 恢复执行崩溃）
+    // **代际校验（r 修复）**：原实现 await 之后直接覆盖 `_runningEntry`。
+    // 慢查询与写路径（switch/stop 中同步设置 `_runningEntry = after`）或另一路
+    // refresh 并发时，旧值可能在写路径之后落地，把缓存覆盖回切换前状态。
+    // 而 `_onClockTick` 只在 `_runningEntry != null` 时通知且不重查库——一旦被
+    // 覆盖成 null，计时 tick 永久静默、UI 计时冻结。
+    // 本路刷新占据最新代际：之后发起的 refresh / 写路径会再次递增，
+    // 使本路的过期结果被丢弃。
+    final generation = ++_refreshGeneration;
     final running = await entries.runningEntry();
     if (_disposed) return; // await 期间可能已 dispose
+    if (generation != _refreshGeneration) return; // 期间有更新的刷新/写路径：丢弃本结果
     _runningEntry = running;
     _notifyChanged();
   }
+
+  /// 刷新代际：写路径与每次 refresh 发起时递增，用于丢弃过期的异步结果。
+  int _refreshGeneration = 0;
+
+  /// 让在途 refresh 的结果失效（写路径已同步设好缓存后调用）。
+  void _invalidateInflightRefresh() => _refreshGeneration++;
 
   // ---------------------------------------------------------------------------
   // 写路径（全部经 undo + dataRevision + ActionLog）
@@ -243,6 +287,7 @@ class TimerStore {
       }
       _lastAction = after;
       _runningEntry = after; // 写路径同步刷新运行条目缓存（时钟 tick 不触发 refresh）
+      _invalidateInflightRefresh(); // 让在途 refresh 的旧结果失效
       if (!isAuto) {
         _manualHold = true; // 手动选择：自动记录让位（切换防冲突，批次 5c）
       }
@@ -257,6 +302,10 @@ class TimerStore {
   /// 停止当前活动（切到未分配）。
   Future<AppResult<TimeEntry>> stopRunning({DateTime? at}) async {
     if (!_tryBeginWrite()) return const AppFailure('操作进行中，请稍后再试');
+    final previousHold = _manualHold;
+    // 写库是否已确认成功：仅在此前回滚保持态。写成功后的快照读取若抛错，
+    // 保持态必须保留（用户已明确停止，自动记录不得立刻重新拉起）。
+    var writeCommitted = false;
     try {
       // 手动/自动停止都进入保持态：停止是显式意图（"未在记录"同样受保护，
       // 防自动记录在用户刚停止后立即重新拉起——批次 5c 切换防冲突）。
@@ -264,8 +313,13 @@ class TimerStore {
       final beforeRunning = await entries.runningEntry();
       final result = await entries.stopRunning(at: at);
       if (result case AppFailure<TimeEntry> failure) {
+        // **失败回滚保持态（r 修复）**：原实现无条件置位且不回滚——停止失败
+        // 后 `manualSessionHold` 恒真，自动记录被永久阻断且用户毫无感知
+        //（正是批次 6b 要解决的"误判功能损坏"）。
+        _manualHold = previousHold;
         return failure;
       }
+      writeCommitted = true;
       // 采集操作后旧运行实际状态（已结束 endAt）——undo after 快照需可校验。
       TimeEntry? oldRunningAfter;
       if (beforeRunning != null) {
@@ -274,9 +328,18 @@ class TimerStore {
       }
       _lastAction = result.requireValue();
       _runningEntry = result.requireValue(); // stop 后新运行（未分配）条目
+      _invalidateInflightRefresh(); // 让在途 refresh 的旧结果失效
       _recordSwitchOrStop('停止', beforeRunning, result.requireValue(), oldRunningAfter);
       _afterWrite();
       return result;
+    } on Object {
+      // **异常路径回滚，但仅在写库未确认成功时（r 修复）**：
+      // - 写库前抛错（runningEntry/stopRunning 失败）→ 保持态须回滚，否则
+      //   自动记录被永久阻断；
+      // - 写库已成功、仅后续快照读取抛错 → **不得回滚**（用户已明确停止，
+      //   回滚会让自动记录立刻重新拉起，正是 5c 保持态要防的冲突）。
+      if (!writeCommitted) _manualHold = previousHold;
+      rethrow;
     } finally {
       _endWrite();
     }
@@ -543,6 +606,14 @@ class TimerStore {
           ),
         ],
       );
+      // **删除运行中条目：同步纠正缓存 + 等刷新确认（r 修复）**。原实现只
+      // 做 fire-and-forget refresh：`_afterWrite()` 的 notify 先于查询落地，
+      // 监听方此刻读 `runningEntry` 仍拿到已软删的旧行，`_onClockTick` 也继续
+      // 按旧缓存通知（正是要消除的"UI 显示正在记录已删除条目"）。
+      // 与 `updateEntry` 的 `await refresh()` 风格一致。
+      if (_runningEntry?.id == entryId) _runningEntry = null;
+      _invalidateInflightRefresh();
+      await refresh();
       _afterWrite();
       return result;
     } finally {
@@ -597,6 +668,13 @@ class TimerStore {
   /// 冲突 undo 快照、破坏单运行不变式）。失败 = 已有写在进行中。
   bool _tryBeginWrite() {
     if (_writing || _disposed) return false;
+    _writing = true;
+    return true;
+  }
+
+  /// 恢复路径的写锁：只判互斥，不判 disposed（见构造中的说明）。
+  bool _tryBeginRestoreWrite() {
+    if (_writing) return false;
     _writing = true;
     return true;
   }

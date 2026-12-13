@@ -413,11 +413,13 @@ void main() {
       expect(verifyBody['type'], 'email', reason: 'verify 请求体 type=email');
     });
 
-    test('session 缺失时回退 response.user（响应即用户对象）', () async {
+    test('session 缺失 → 显式失败（不得回退 response.user 伪装登录成功）', () async {
       final service = buildService(mockAuthClient(onVerify: (request) {
-        // 无 access_token → Session.fromJson 返回 null；SDK 的 User.fromJson
-        // 从**顶层** id 字段解析用户对象——响应本身是用户对象时才走该回退
-        //（对应两步验证中间响应/无 session 的登录响应形态）。
+        // 无 access_token → Session 为 null；响应是"无 session 的用户对象"。
+        // **旧行为**是回退 response.user 返回 AppSuccess(userId)——但此时
+        // `_client.auth.currentSession` 仍为 null，currentUserId 与
+        // authStateStream 都不会出现该 id，上层据此触发的同步会以未认证身份
+        // 发请求（OTP 已消费且无法重试）。改为显式失败。
         return {
           'id': 'plain-user-id',
           'email': 'plain@example.com',
@@ -427,8 +429,8 @@ void main() {
       }));
 
       final result = await service.verifyEmailOtp('plain@example.com', '654321');
-      expect(result.requireValue(), 'plain-user-id',
-          reason: 'session 缺失时回退 response.user（顶层用户对象）');
+      expect(result.isSuccess, isFalse,
+          reason: '会话未建立时不得返回成功（防上层拿不存在的登录态同步）');
     });
 
     test('两者皆缺失 → 显式失败（OTP 已消费不可重试，不得假装成功）', () async {

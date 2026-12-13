@@ -83,7 +83,9 @@ class SupabaseAuthService {
       controller.onCancel = () {
         _authControllers.remove(controller);
         if (_authControllers.isEmpty) {
-          _authSub?.cancel();
+          // cancel() 返回 Future：丢弃会让其错误变成未捕获异步错误
+          //（与 dispose() 中 unawaited(sub?.cancel()) 的写法对齐）。
+          unawaited(_authSub?.cancel());
           _authSub = null;
         }
       };
@@ -137,7 +139,11 @@ class SupabaseAuthService {
   }
 
   /// 当前登录用户 id（未登录为 null）。
-  String? get currentUserId => _client.auth.currentUser?.id;
+  ///
+  /// **已释放返回 null**：dispose 后若仍有残留引用（Provider/Widget 缓存、
+  /// 未及时取消的监听者）继续读，会从已弃用的旧 client 读出旧会话 id，
+  /// 让上层 UI/同步误判"仍处于登录态"（与 authStateStream 已关闭矛盾）。
+  String? get currentUserId => _disposed ? null : _client.auth.currentUser?.id;
 
   /// 发送邮箱 OTP（验证码/魔法链接，由服务端配置决定）。
   ///
@@ -212,6 +218,18 @@ class SupabaseAuthService {
       if (userId == null) {
         // 中性表述（失败结果不应自称"登录成功"）。
         return const AppFailure('无法确认登录用户，请重试');
+      }
+      // **会话一致性校验（r 修复）**：`response.session == null` 时若仍返回
+      // AppSuccess(userId)，说明本次并未真正建立会话——此时
+      // `_client.auth.currentSession` 仍为 null，currentUserId 与
+      // authStateStream 都不会出现该 id，上层据此触发的同步会以未认证身份
+      // 发请求（OTP 已消费又无法重试）。以 client 的实际会话用户为准。
+      final sessionUser = _client.auth.currentUser?.id;
+      if (sessionUser == null) {
+        return const AppFailure('登录会话未建立，请重新获取验证码');
+      }
+      if (sessionUser != userId) {
+        return const AppFailure('登录会话与验证结果不一致，请重新登录');
       }
       return AppSuccess(userId);
     } on AuthException {

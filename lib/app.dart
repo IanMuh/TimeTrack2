@@ -101,7 +101,9 @@ class _TimeTrack2AppState extends State<TimeTrack2App> {
     // 占位模式（container == null）：最小 home，供基座/主题冒烟测试。
     if (router == null) {
       return MaterialApp(
-        title: 'TimeTrack2',
+        // 铁律 6：用户可见文字走 ARB。onGenerateTitle 在 Localizations 之下
+        // 求值，可安全取 l10n（Android 任务切换器标题随 locale 变化）。
+        onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
         theme: theme,
         darkTheme: darkTheme,
         themeMode: themeMode,
@@ -114,7 +116,7 @@ class _TimeTrack2AppState extends State<TimeTrack2App> {
     }
     // 路由模式：GoRouter 须经 MaterialApp.router 装配。
     return MaterialApp.router(
-      title: 'TimeTrack2',
+      onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
       theme: theme,
       darkTheme: darkTheme,
       themeMode: themeMode,

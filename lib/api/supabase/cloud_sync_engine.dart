@@ -78,6 +78,20 @@ class CloudSyncEngine {
   final int pageSize;
   final int pushBatchSize;
 
+  /// **增量回看余量**：每次增量同步实际用 `since - lookback` 作为远端查询起点，
+  /// 而非裸游标。
+  ///
+  /// 根因（审查 high）：游标是**跨表共享的单一全局值**，取各表所见最大
+  /// `updated_at`。7 张表串行拉取，若在拉完 activities 之后、其余表拉取期间
+  /// 远端又向 activities 插入一条 `updated_at` 落在 `activitiesPull.maxSeen`
+  /// 与最终 `processedMax` 之间的行，下一轮 `>= since` 会直接跳过它——永久
+  /// 漏同步（无周期性全量重拉）。
+  ///
+  /// 回看余量把这些落在"已越过但可能未处理"窗口内的行重新拉一次；LWW 幂等，
+  /// 重复处理零副作用（只多耗少量带宽）。取 1 小时而非数秒：远端设备时钟偏差
+  /// 与拉取耗时叠加后，几秒的余量不足以覆盖。
+  static const incrementalLookback = Duration(hours: 1);
+
   /// 在途同步锁：防并发 syncNow 交错拉推/回退游标（后结束的旧同步不得用更早
   /// 的时间戳覆盖新同步写入的游标）。并发调用直接返回"同步进行中"。
   ///
@@ -112,6 +126,10 @@ class CloudSyncEngine {
       final status = statusResult.requireValue();
       final since = status.lastSuccessfulSyncAt;
       final wasFullSync = since == null;
+      // 增量窗口回看：全局游标可能已越过某表在拉取过程中新增的行
+      //（见 [incrementalLookback]），把查询起点回退一个余量覆盖该窗口。
+      // 推送侧同样用它——避免"本地 new 行 updated_at 恰好落在窗口内"被漏推。
+      final pullSince = since?.toUtc().subtract(incrementalLookback);
 
       var pulledRows = 0;
       var pushedRows = 0;
@@ -123,7 +141,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.activities,
             userId: userId,
-            since: since,
+            since: pullSince,
             apply: (row) => activities.replaceIfRemoteNewer(Activity.fromMap(row)),
           );
       pulledRows += activitiesPull.count;
@@ -132,7 +150,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.categories,
             userId: userId,
-            since: since,
+            since: pullSince,
             apply: (row) => categories
                 .replaceCategoryIfRemoteNewer(ActivityCategory.fromMap(row)),
           );
@@ -142,7 +160,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.links,
             userId: userId,
-            since: since,
+            since: pullSince,
             apply: (row) => categories.replaceLinkIfRemoteNewer(
                 ActivityCategoryLink.fromMap(row)),
           );
@@ -152,7 +170,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.timeEntries,
             userId: userId,
-            since: since,
+            since: pullSince,
             apply: (row) =>
                 timeEntries.replaceIfRemoteNewer(TimeEntry.fromMap(row)),
           );
@@ -162,7 +180,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.actionLogs,
             userId: userId,
-            since: since,
+            since: pullSince,
             apply: (row) => actionLogs.replaceIfRemoteNewer(ActionLog.fromMap(row)),
           );
       pulledRows += logsPull.count;
@@ -182,7 +200,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.profileSettings,
             userId: userId,
-            since: since,
+            since: pullSince,
             skipWhen: (row) async {
               final localRow = await (database.select(database.profileSettings)
                     ..where((t) => t.id.equals(1)))
@@ -236,7 +254,7 @@ class CloudSyncEngine {
           await _pullTable(
             table: RemoteTables.trackingRules,
             userId: userId,
-            since: since,
+            since: pullSince,
             skipWhen: (row) async =>
                 localSyncFlags[TrackingRule.fromMap(row).id] == false,
             apply: (row) => trackingRules
@@ -253,9 +271,9 @@ class CloudSyncEngine {
       DateTime? pushedMax;
       var activitiesPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.activities,
-        localRows: (await activities.activitiesSince(since ?? DateTime(0)))
+        localRows: (await activities.activitiesSince(pullSince ?? DateTime(0)))
             .requireValue()
             .where((a) => a.userId == null || a.userId == userId)
             .map((a) => _withUserId(a, userId).toMap())
@@ -265,9 +283,9 @@ class CloudSyncEngine {
       pushedMax = _laterOf(pushedMax, activitiesPush.maxUpdatedAt);
       var categoriesPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.categories,
-        localRows: (await categories.categoriesSince(since ?? DateTime(0)))
+        localRows: (await categories.categoriesSince(pullSince ?? DateTime(0)))
             .requireValue()
             .where((c) => c.userId == null || c.userId == userId)
             .map((c) => _withUserId(c, userId).toMap())
@@ -277,9 +295,9 @@ class CloudSyncEngine {
       pushedMax = _laterOf(pushedMax, categoriesPush.maxUpdatedAt);
       var linksPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.links,
-        localRows: (await categories.linksSince(since ?? DateTime(0)))
+        localRows: (await categories.linksSince(pullSince ?? DateTime(0)))
             .requireValue()
             .where((l) => l.userId == null || l.userId == userId)
             .map((l) => _withUserId(l, userId).toMap())
@@ -289,9 +307,9 @@ class CloudSyncEngine {
       pushedMax = _laterOf(pushedMax, linksPush.maxUpdatedAt);
       var entriesPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.timeEntries,
-        localRows: (await timeEntries.entriesSince(since ?? DateTime(0)))
+        localRows: (await timeEntries.entriesSince(pullSince ?? DateTime(0)))
             .where((e) => e.userId == null || e.userId == userId)
             .map((e) => _withUserId(e, userId).toMap())
             .toList(),
@@ -300,9 +318,9 @@ class CloudSyncEngine {
       pushedMax = _laterOf(pushedMax, entriesPush.maxUpdatedAt);
       var logsPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.actionLogs,
-        localRows: (await actionLogs.logsSince(since ?? DateTime(0)))
+        localRows: (await actionLogs.logsSince(pullSince ?? DateTime(0)))
             .requireValue()
             .where((l) => l.userId == null || l.userId == userId)
             .map((l) => _withUserId(l, userId).toMap())
@@ -325,7 +343,7 @@ class CloudSyncEngine {
         if (since == null || !localSettings.updatedAt.isBefore(since)) {
           final settingsPush = await _pushTable(
             userId: userId,
-            since: since,
+            since: pullSince,
             table: RemoteTables.profileSettings,
             localRows: [
               _withUserId(localSettings, userId).toMap(),
@@ -340,13 +358,13 @@ class CloudSyncEngine {
       //（sync_enabled=false 的本地-only 规则不进远端、不被远端覆盖——本地
       // 偏好不泄漏到云）。关闭同步的规则在远端残留的旧行不主动删除：用户
       // 再次打开开关时 updatedAt 更新、重新推送覆盖即可（残留副本无害）。
-      final rulesResult = await trackingRules.rulesSince(since ?? DateTime(0));
+      final rulesResult = await trackingRules.rulesSince(pullSince ?? DateTime(0));
       if (rulesResult case AppFailure<List<TrackingRule>> failure) {
         throw StateError('查询映射规则失败：${failure.message}');
       }
       final rulesPush = await _pushTable(
         userId: userId,
-        since: since,
+        since: pullSince,
         table: RemoteTables.trackingRules,
         localRows: rulesResult.requireValue()
             .where((r) => r.userId == null || r.userId == userId)

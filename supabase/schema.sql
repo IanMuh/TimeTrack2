@@ -30,15 +30,19 @@ BEGIN
   IF ref_id = '' THEN
     RAISE EXCEPTION 'empty reference id for % is invalid', ref_table;
   END IF;
-  -- FOR KEY SHARE 行锁：阻塞并发软删（UPDATE deleted_at），防"检查后、提交前
-  -- 被引用行被删"的 TOCTOU 竞态。
+  -- **FOR SHARE（r 修复）**：此前用 FOR KEY SHARE，但它只与 FOR UPDATE 冲突、
+  -- 不与 FOR NO KEY UPDATE 冲突——软删的 `UPDATE ... SET deleted_at` 不改键列，
+  -- 只取 FOR NO KEY UPDATE 锁，因此该行锁**挡不住并发软删**，
+  -- "检查通过后、提交前被引用行被置为软删"的 TOCTOU 竞态依然存在
+  -- （注释声称的防护并未生效）。FOR SHARE 与 FOR NO KEY UPDATE 冲突，
+  -- 能真正阻塞并发软删。
   -- **显式归属校验（r52）**：动态 SQL 追加 `user_id = auth.uid()`——把"引用
   -- 存在性与归属校验"从 RLS 隐式过滤副作用提升为显式契约（防函数被改
   -- SECURITY DEFINER / service_role 旁路 / RLS 配置演进时跨用户引用直接
   -- 写入成功；无 auth 上下文的服务端路径调用本函数会因 auth.uid() 为 null
   -- 恒不匹配而拒绝，属显式行为）。
   EXECUTE format(
-    'SELECT id FROM %I WHERE id = $1 AND deleted_at IS NULL AND user_id = auth.uid() FOR KEY SHARE',
+    'SELECT id FROM %I WHERE id = $1 AND deleted_at IS NULL AND user_id = auth.uid() FOR SHARE',
     ref_table
   ) INTO exists_id USING ref_id;
   IF exists_id IS NULL THEN
@@ -212,6 +216,11 @@ CREATE INDEX IF NOT EXISTS idx_activity_categories_parent
 CREATE INDEX IF NOT EXISTS idx_activity_category_links_category
   ON activity_category_links (category_id);
 
+-- links 按 activity_id 索引（活动软删触发器 `soft_delete_activity_links`
+-- 执行 `WHERE activity_id = NEW.id`；缺此索引时每次活动软删都全表扫描）。
+CREATE INDEX IF NOT EXISTS idx_activity_category_links_activity
+  ON activity_category_links (activity_id);
+
 -- =============================================================
 -- 触发器：父分类递归软删（删除永远赢 + greatest() LWW 传播）
 -- =============================================================
@@ -252,13 +261,18 @@ BEGIN
     -- 子孙 deleted_at 置为父删除时刻；updated_at 用 greatest(自身, 父)：
     -- 保证父删除事件不落后于任何子行（远端 LWW 判定时子行"更旧"，
     -- 删除必然传播，防子复活）。
+    -- **不过滤已软删子孙（r 修复）**：此前带 `AND deleted_at IS NULL`，导致
+    -- 已软删子孙的 updated_at 不被提升到父删除时刻——若远端存在该子孙更新的
+    -- 存活版本，LWW 会判其获胜并把子孙复活，而它位于一棵已删父分类之下，
+    -- 违反"删除永远赢"不变式。改为对全部子孙提升 updated_at，并保留
+    -- 自身较早的删除时间（COALESCE）。
     UPDATE activity_categories
-      SET deleted_at = parent_ts,
+      SET deleted_at = COALESCE(deleted_at, parent_ts),
           updated_at = CASE
             WHEN updated_at > parent_ts THEN updated_at
             ELSE parent_ts
           END
-      WHERE id = descendant.id AND deleted_at IS NULL;
+      WHERE id = descendant.id;
   END LOOP;
   RETURN NEW;
 END;

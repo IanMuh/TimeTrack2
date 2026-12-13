@@ -149,6 +149,22 @@ class ReminderStore {
     if (_disposed || _ticking) return;
     _ticking = true;
     try {
+      // **失效校验（r 修复）**：`_active` 非空即 return 会让提醒残留——用户在
+      // 计时条/指令通道停止或切到另一活动后，OngoingReminder 仍会继续渲染，
+      // 且此后每次 tick 都在此提前返回、阈值状态不再推进。用户手动开始记录后
+      // QuickStartReminder 同理残留。因此进入前先核对提醒是否仍与当前状态一致。
+      final active = _active;
+      if (active != null) {
+        final runningId = timer.runningEntry?.id;
+        final stale = switch (active) {
+          OngoingReminder(:final entryId) => runningId != entryId,
+          QuickStartReminder() => runningId != null,
+        };
+        if (stale) {
+          _active = null; // 运行条目已停止/切换/已开始记录：提醒失效
+          onChanged?.call();
+        }
+      }
       if (_active != null) return; // 待处置中：不叠加触发
       if (_stoppingEntryId != null) return; // 停止写路径进行中：不触发任何提醒
       final s = settings.current;
@@ -160,25 +176,31 @@ class ReminderStore {
 
       // ---- 1) 运行阈值提醒「仍在进行？」----
       if (recording) {
-        final running = timer.runningEntry!;
+        // `_resolveRecording()` 内部有 await（缓存未命中时查库），返回后
+        // runningEntry 可能已被写路径清空/替换——不能 `!` 解引用（会抛
+        // Null check 被 tick 的 catchError 静默吞掉，提醒逻辑失效）。
+        final running = timer.runningEntry;
+        if (running == null) return;
+        // await 期间时间推进：重新取时（否则 elapsed 与阈值判断用过期时间）。
+        final nowAfter = _now();
         if (_thresholdEntryId != running.id || _thresholdNextAt == null) {
           // 新会话（切换/刚启动）：按该条目起点重计阈值。
           _thresholdEntryId = running.id;
           _thresholdNextAt =
               running.startAt.add(Duration(minutes: s.reminderMinutes));
         }
-        if (!now.isBefore(_thresholdNextAt!)) {
+        if (!nowAfter.isBefore(_thresholdNextAt!)) {
           // 触发即顺延一个重复间隔（继续/稍后/关闭共用该节奏）。
           _thresholdNextAt =
-              now.add(Duration(minutes: s.reminderIntervalMinutes));
+              nowAfter.add(Duration(minutes: s.reminderIntervalMinutes));
           if (method != ReminderMethod.silent) {
             _active = OngoingReminder(
               entryId: running.id,
               activityName: running.activityNameSnapshot,
               activityColor: running.activityColorSnapshot,
-              elapsed: now.difference(running.startAt),
+              elapsed: nowAfter.difference(running.startAt),
               method: method,
-              id: 'ongoing:${running.id}:${now.millisecondsSinceEpoch}',
+              id: 'ongoing:${running.id}:${nowAfter.millisecondsSinceEpoch}',
             );
             onChanged?.call();
             return;
@@ -238,13 +260,30 @@ class ReminderStore {
   /// 下一 tick 按阈值节奏重新触发（新提醒 id，用户可重试）。
   Future<void> stopOngoing() async {
     if (_active is! OngoingReminder) return;
+    final interval = Duration(
+        minutes: settings.current?.reminderIntervalMinutes ?? 10);
     _stoppingEntryId = (_active! as OngoingReminder).entryId;
     _active = null;
     _thresholdEntryId = null;
     _thresholdNextAt = null;
     onChanged?.call();
     try {
-      await dispatch(CommandInvocation(name: 'stop'));
+      final result = await dispatch(CommandInvocation(name: 'stop'));
+      // **必须处置返回值（r 修复）**：此前完全丢弃 CommandResult——用户看到
+      // 提醒消失便以为已停止，实际可能停止失败且毫无反馈。
+      result.fold(
+        onSuccess: (_) {},
+        onFailure: (failure) {
+          debugPrint('ReminderStore: 提醒触发的停止失败：${failure.reason}');
+          // 失败时条目仍在运行：按本间隔顺延一次（而非用
+          // startAt+reminderMinutes 立即重弹）。
+          _thresholdNextAt = _now().add(interval);
+        },
+      );
+    } catch (e) {
+      // dispatch 自身抛错（契约外）：同样顺延，避免立即重弹刷屏。
+      debugPrint('ReminderStore: 提醒触发的停止异常：${e.runtimeType}');
+      _thresholdNextAt = _now().add(interval);
     } finally {
       _stoppingEntryId = null;
     }
