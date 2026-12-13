@@ -1259,15 +1259,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tlAdd => 'Add entry';
 
   @override
-  String get tlSpanToday => 'Today';
-
-  @override
-  String get tlSpanThree => '3 days';
-
-  @override
-  String get tlSpanWeek => 'Week';
-
-  @override
   String get tlViewEntries => 'Entries';
 
   @override
@@ -1291,11 +1282,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tlLogsEmpty => 'No action logs yet';
-
-  @override
-  String tlEntriesCount(Object n) {
-    return '$n entries';
-  }
 
   @override
   String get tlUncoveredSummary => 'Uncovered';

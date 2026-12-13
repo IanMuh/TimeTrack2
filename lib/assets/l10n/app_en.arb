@@ -423,9 +423,6 @@
   "entryDeleteTitle": "Delete this entry?",
   "entryDeleteHint": "You can undo this via global undo.",
   "tlAdd": "Add entry",
-  "tlSpanToday": "Today",
-  "tlSpanThree": "3 days",
-  "tlSpanWeek": "Week",
   "tlViewEntries": "Entries",
   "tlViewLogs": "Logs",
   "tlLongest": "Longest",
@@ -434,7 +431,6 @@
   "tlFutureBanner": "No records on future dates yet — that is normal; entries will appear here once recorded.",
   "tlNow": "Now",
   "tlLogsEmpty": "No action logs yet",
-  "tlEntriesCount": "{n} entries",
   "tlUncoveredSummary": "Uncovered",
   "tlUncoveredGap": "{duration} uncovered",
   "@tlUncoveredGap": {

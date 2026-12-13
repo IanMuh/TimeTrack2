@@ -574,11 +574,8 @@ class TlTimelineSection extends StatelessWidget {
     required this.unassignedActivityId,
     required this.metrics,
     required this.onEntryTap,
-    this.day,
     this.categoryLabelOf,
     this.density = TlDensity.compact,
-    this.collapsed = false,
-    this.onToggleCollapsed,
     this.showIdle = false,
     this.windowStart,
     this.windowEnd,
@@ -591,21 +588,14 @@ class TlTimelineSection extends StatelessWidget {
   final TlRowMetrics metrics;
   final ValueChanged<TimeEntry> onEntryTap;
 
-  /// 分组日（null = 单日视图，不显示日头）。
-  final DateTime? day;
-
   final String? Function(TimeEntry entry)? categoryLabelOf;
 
   final TlDensity density;
 
-  /// 整日折叠（仅多日视图有意义）。
-  final bool collapsed;
-  final VoidCallback? onToggleCollapsed;
-
   /// 显示空闲行（只显示，不可补记）。
   final bool showIdle;
 
-  /// 时长裁剪窗口（行内时长、日头小计、比例行高共用）。
+  /// 时长裁剪窗口（行内时长、比例行高共用）。
   ///
   /// 跨夜条目只计落在窗口内的部分；历史范围里的未结束条目只到窗口终点。
   final DateTime? windowStart;
@@ -619,39 +609,24 @@ class TlTimelineSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final day = this.day;
     final l10n = AppLocalizations.of(context)!;
-    // 「无事项」行的边界与**时长裁剪窗口**分开算：
-    // - 多日视图每段只铺自己那一天（否则整段范围的空档会重复画在每一天）；
-    // - 右界钳到 now（未来时间还没发生，不能算成"没有事项"）。
-    final DateTime gapStart;
-    final DateTime gapEnd;
-    if (day != null) {
-      gapStart = DateTime(day.year, day.month, day.day);
-      final dayEnd = DateTime(day.year, day.month, day.day + 1);
-      gapEnd = now.isBefore(dayEnd) ? now : dayEnd;
-    } else {
-      final rawStart = windowStart;
-      final rawEnd = windowEnd;
-      gapStart = rawStart ?? now;
-      // 单日视图：窗口终点与 now 取较早者（历史日 = 整天，今天 = 到现在）。
-      var end = rawEnd ?? now;
-      if (now.isBefore(end)) end = now;
-      gapEnd = end;
-    }
-    final specs = collapsed
-        ? const <TlRowSpec>[]
-        : tlRowSpecs(
-            entries,
-            now: now,
-            density: density,
-            includeIdle: showIdle,
-            dayBoundary: day,
-            windowStart: windowStart,
-            windowEnd: windowEnd,
-            gapStart: gapStart,
-            gapEnd: gapEnd,
-          );
+    // 「无事项」行的边界与**时长裁剪窗口**分开算：右界钳到 now（未来时间
+    // 还没发生，不能算成"没有事项"；历史日窗口终点即整天）。
+    final rawStart = windowStart;
+    final rawEnd = windowEnd;
+    final gapStart = rawStart ?? now;
+    var gapEnd = rawEnd ?? now;
+    if (now.isBefore(gapEnd)) gapEnd = now;
+    final specs = tlRowSpecs(
+      entries,
+      now: now,
+      density: density,
+      includeIdle: showIdle,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+      gapStart: gapStart,
+      gapEnd: gapEnd,
+    );
     // 段内含秒级条目时整段用更宽的时段列，避免秒级文本被 ellipsis 截掉
     // 结束时刻；不含则保持紧凑列宽。
     final hasShort = entries.any(
@@ -664,16 +639,6 @@ class TlTimelineSection extends StatelessWidget {
         specs.isEmpty || specs.every((s) => s.height == specs.first.height);
     return SliverMainAxisGroup(
       slivers: [
-        if (day != null)
-          _DayHeaderSliver(
-            day: day,
-            entries: entries,
-            now: now,
-            windowStart: windowStart,
-            windowEnd: windowEnd,
-            collapsed: collapsed,
-            onToggle: onToggleCollapsed,
-          ),
         if (uniform)
           SliverFixedExtentList(
             itemExtent: specs.isEmpty ? kTlRowHeight : specs.first.height,
@@ -817,133 +782,6 @@ class _IdleRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 粘性日头：日期 · N 条 · 小计（可点折叠整日）。
-class _DayHeaderSliver extends StatelessWidget {
-  const _DayHeaderSliver({
-    required this.day,
-    required this.entries,
-    required this.now,
-    this.windowStart,
-    this.windowEnd,
-    this.collapsed = false,
-    this.onToggle,
-  });
-
-  final DateTime day;
-  final List<TimeEntry> entries;
-  final DateTime now;
-  final DateTime? windowStart;
-  final DateTime? windowEnd;
-  final bool collapsed;
-  final VoidCallback? onToggle;
-
-  static const double _height = 34;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final locale = Localizations.localeOf(context).toLanguageTag();
-    final label = DateFormat.MMMEd(locale).format(day);
-    // 小计按日裁剪：跨夜条目只计当日部分，未结束条目只到当日 24:00（或
-    // 传入的窗口终点），与行内时长/汇总带同口径。
-    final wStart = windowStart ?? day;
-    final wEnd = windowEnd ?? DateTime(day.year, day.month, day.day + 1);
-    var sum = Duration.zero;
-    for (final e in entries) {
-      sum += e.durationInWindow(
-        windowStart: wStart,
-        windowEnd: wEnd,
-        now: now,
-      );
-    }
-    final toggle = onToggle;
-    return SliverPersistentHeader(
-      pinned: true,
-      delegate: _DayHeaderDelegate(
-        height: _height,
-        child: Material(
-          color: scheme.surface,
-          child: InkWell(
-            // Key 供测试定位（sliver 本身不是 RenderBox，无法直接 tap）。
-            key: ValueKey('tl-day-header-${day.toIso8601String()}'),
-            onTap: toggle,
-            child: SizedBox(
-              height: _height,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    if (toggle != null) ...[
-                      Icon(
-                        collapsed
-                            ? Icons.chevron_right_rounded
-                            : Icons.expand_more_rounded,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 2),
-                    ],
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      l10n.tlEntriesCount(entries.length),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const Spacer(),
-                    TnumText(
-                      formatHm(sum),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DayHeaderDelegate extends SliverPersistentHeaderDelegate {
-  _DayHeaderDelegate({required this.height, required this.child});
-
-  final double height;
-  final Widget child;
-
-  @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => child;
-
-  @override
-  bool shouldRebuild(covariant _DayHeaderDelegate oldDelegate) =>
-      oldDelegate.child != child || oldDelegate.height != height;
 }
 
 /// 概览条（原"比例条"tab 压缩版）：24h 比例色块 + 现在线，块可点开编辑。

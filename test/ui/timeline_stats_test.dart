@@ -256,32 +256,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('时间线：多日跨度按日分组显示粘性日头', (tester) async {
+  testWidgets('时间线：跨度入口已移除，工具栏只剩条目/日志与密度', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
-    // 单日视图无日头。
+    // 三天/本周按钮不再存在。
+    expect(find.text('三天'), findsNothing);
+    expect(find.text('本周'), findsNothing);
+    expect(find.text('今天'), findsNothing);
+    // 条目/日志与密度切换仍在。
+    expect(find.text('条目'), findsOneWidget);
+    expect(find.text('日志'), findsOneWidget);
+    expect(find.text('紧凑'), findsOneWidget);
+    // 单日视图：无粘性日头，24h 概览条恒显示。
     expect(find.byType(SliverPersistentHeader), findsNothing);
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-    // 多日视图：每个有数据的日期一个粘性日头。
-    expect(find.byType(SliverPersistentHeader), findsOneWidget);
-    store.dispose();
-  });
-
-  testWidgets('时间线：单日视图有 24h 概览条，多日隐藏', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
     expect(find.byType(TlOverviewStrip), findsOneWidget);
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-    // 多日无单日 24h 坐标，概览条隐藏（否则是误导性的）。
-    expect(find.byType(TlOverviewStrip), findsNothing);
     store.dispose();
   });
 
@@ -302,133 +293,6 @@ void main() {
     expect(find.textContaining('无事项 30m'), findsOneWidget);
     // 汇总带第 4 项是「无事项」，与空档行同口径。
     expect(find.text('无事项'), findsAtLeastNWidgets(1));
-    store.dispose();
-  });
-
-  testWidgets('时间线：多日跨度默认只展开锚点日，点日头可展开', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    // 跨度是"锚点日 → +N 天"，所以第二天的条目落明天（CLI 的 add 只支持
-    // 当日 HH:MM，直接走计时写路径）。
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    final tomorrow = today.add(const Duration(days: 1));
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: tomorrow.add(const Duration(hours: 9)),
-      endAt: tomorrow.add(const Duration(hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    // 两天两个粘性日头（今天 + 明天）。
-    expect(find.byType(SliverPersistentHeader), findsNWidgets(2));
-    // 默认只展开锚点日（今天）：只有今天那条的条目行可见。
-    expect(find.byType(TlTimelineRow), findsOneWidget);
-
-    // 点第二天日头展开 → 两条条目行都可见。日头是 sliver（不是 RenderBox），
-    // 不能直接 tap；点它内部带 Key 的 InkWell。
-    final headerTaps = find.byWidgetPredicate(
-      (w) =>
-          w.key is ValueKey<String> &&
-          (w.key! as ValueKey<String>).value.startsWith('tl-day-header-'),
-    );
-    expect(headerTaps, findsNWidgets(2));
-    // 日头按日期倒序（最近的在上），所以 [0] = 明天、[1] = 今天。
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNWidgets(2));
-
-    // 再点回去 → 重回收起；再点又能展开（单一真源，不会折叠后卡死）。
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsOneWidget);
-    await tester.tap(headerTaps.first);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNWidgets(2));
-    store.dispose();
-  });
-
-  testWidgets('时间线：锚点日也能折叠再展开', (tester) async {
-    final store = await _createStore();
-    await _addToday(store, '09:00', '10:00');
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: today.add(const Duration(days: 1, hours: 9)),
-      endAt: today.add(const Duration(days: 1, hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    final headerTaps = find.byWidgetPredicate(
-      (w) =>
-          w.key is ValueKey<String> &&
-          (w.key! as ValueKey<String>).value.startsWith('tl-day-header-'),
-    );
-    // 倒序：first = 明天、last = 今天（锚点日）。
-    await tester.tap(headerTaps.last);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsNothing); // 锚点日已折叠
-
-    await tester.tap(headerTaps.last);
-    await tester.pumpAndSettle();
-    expect(find.byType(TlTimelineRow), findsOneWidget); // 又能展开
-    store.dispose();
-  });
-
-  testWidgets('时间线：跨日隔夜不算当天无事项（多日视图汇总不虚高）', (tester) async {
-    final store = await _createStore();
-    // 今天 09:00 一条 + 明天 09:00 一条。两者相隔 24 小时，但那是"隔夜"，
-    // 不是当天没有事项——每日空档只在自己的日界内算，不能出现 24 小时。
-    await _addToday(store, '09:00', '10:00');
-    final xuexi = (await store.activities.activities())
-        .requireValue()
-        .firstWhere((a) => a.name == '学习');
-    final today = DateTime(
-      _harnessNow.year,
-      _harnessNow.month,
-      _harnessNow.day,
-    );
-    await store.timer.addEntry(
-      activityId: xuexi.id,
-      startAt: today.add(const Duration(days: 1, hours: 9)),
-      endAt: today.add(const Duration(days: 1, hours: 10)),
-      note: '',
-    );
-
-    await _pump(tester, store);
-    await tester.tap(find.byIcon(Icons.view_timeline_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('三天'));
-    await tester.pumpAndSettle();
-
-    // 隔夜断档不产生跨日「无事项」行：不会出现 24 小时这种数值。
-    expect(find.textContaining('无事项 24h'), findsNothing);
-    expect(find.textContaining('无事项 23h'), findsNothing);
     store.dispose();
   });
 

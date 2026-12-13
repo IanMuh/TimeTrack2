@@ -2456,24 +2456,6 @@ abstract class AppLocalizations {
   /// **'添加条目'**
   String get tlAdd;
 
-  /// No description provided for @tlSpanToday.
-  ///
-  /// In zh, this message translates to:
-  /// **'今天'**
-  String get tlSpanToday;
-
-  /// No description provided for @tlSpanThree.
-  ///
-  /// In zh, this message translates to:
-  /// **'三天'**
-  String get tlSpanThree;
-
-  /// No description provided for @tlSpanWeek.
-  ///
-  /// In zh, this message translates to:
-  /// **'本周'**
-  String get tlSpanWeek;
-
   /// No description provided for @tlViewEntries.
   ///
   /// In zh, this message translates to:
@@ -2521,12 +2503,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'暂无操作日志'**
   String get tlLogsEmpty;
-
-  /// No description provided for @tlEntriesCount.
-  ///
-  /// In zh, this message translates to:
-  /// **'{n} 条记录'**
-  String tlEntriesCount(Object n);
 
   /// No description provided for @tlUncoveredSummary.
   ///

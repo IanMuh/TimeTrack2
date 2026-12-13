@@ -43,23 +43,12 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       ref.read(settingsStoreProvider).current?.use24HourFormat ?? true;
   AppLocalizations get l10n => AppLocalizations.of(context)!;
 
-  static const _spans = [1, 3, 7]; // 今天/三天/本周（天）
-
-  int _spanIndex = 0;
-  bool _viewEntries = true; // 条目 / 日志
+  /// 视图模式（条目 / 日志）。跨度固定为单日：三天/本周入口已移除，
+  /// 时间线只呈现一天，跨日浏览走左右步进/日历。
+  bool _viewEntries = true;
 
   /// 行密度（页面内视图状态，随壳保活常驻）。
   TlDensity _density = TlDensity.compact;
-
-  /// 多日视图里被用户**展开**的非锚点日期（默认折叠）。
-  ///
-  /// 单一真源：默认态由"是否等于锚点日"决定，用户的显式操作只写在
-  /// [_expandedDays] 里——不再维护 collpsed/expanded 两个互补集合
-  /// （两集合可能同时含同一日期，导致折叠后永远展不开）。
-  final Set<DateTime> _expandedDays = {};
-
-  /// 锚点日被显式折叠时置位（默认展开）。
-  bool _anchorCollapsed = false;
 
   /// 锚点日；[_followToday] 为真时 build 中跟随 [currentDayProvider] 前移
   /// （跨午夜不再停留昨日）。
@@ -100,8 +89,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     return DateTime(n.year, n.month, n.day);
   }
 
+  /// 当前查看范围：固定单日（半开区间 `[锚点日 0:00, 次日 0:00)`）。
   (DateTime, DateTime) get _range =>
-      (_anchor, _anchor.add(Duration(days: _spans[_spanIndex])));
+      (_anchor, DateTime(_anchor.year, _anchor.month, _anchor.day + 1));
 
   bool get _isFuture => _anchor.isAfter(_today());
 
@@ -149,61 +139,22 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   /// 「无事项」总时长，口径与时间轴上实际画出的空档行**完全一致**：
   /// 当天开头到首条之前、条目之间、末条到当前时刻（未来不计）。
   ///
-  /// - 单日视图：整段连续算，左界 = 锚点日零点、右界 = min(锚点日 24:00, now)；
-  /// - 多日视图：逐日分组算，每日只算自己那一天（隔夜断档不算——昨天
-  ///   23:00 到今天 09:00 是隔夜，不是当天没有事项）。
-  ///
   /// 与时间轴共用 [tlRowSpecs]：两处若各算一套就会出现"行上画着 8 小时
   /// 无事项、汇总显示 0"的矛盾。
   Duration _uncoveredTotal(DateTime now) {
+    final dayEnd = DateTime(_anchor.year, _anchor.month, _anchor.day + 1);
     var total = Duration.zero;
-    void accumulate(
-      List<TimeEntry> list, {
-      required DateTime windowStart,
-      required DateTime windowEnd,
-    }) {
-      for (final spec in tlRowSpecs(
-        list,
-        now: now,
-        density: TlDensity.compact,
-        includeIdle: true,
-        gapStart: windowStart,
-        gapEnd: windowEnd,
-      )) {
-        final from = spec.idleFrom;
-        final to = spec.idleTo;
-        if (from != null && to != null) total += to.difference(from);
-      }
-    }
-
-    if (_spanIndex == 0) {
-      final dayEnd = DateTime(_anchor.year, _anchor.month, _anchor.day + 1);
-      accumulate(
-        [..._entries]..sort((a, b) => a.startAt.compareTo(b.startAt)),
-        windowStart: _anchor,
-        windowEnd: now.isBefore(dayEnd) ? now : dayEnd,
-      );
-      return total;
-    }
-    final byDay = <DateTime, List<TimeEntry>>{};
-    for (final e in _entries) {
-      final d = DateTime(e.startAt.year, e.startAt.month, e.startAt.day);
-      byDay.putIfAbsent(d, () => []).add(e);
-    }
-    // 范围内每一天都要算（含没记录的日子——那些整天都是「无事项」）。
-    var cursor = DateTime(_anchor.year, _anchor.month, _anchor.day);
-    while (cursor.isBefore(_range.$2)) {
-      final dayEnd = DateTime(cursor.year, cursor.month, cursor.day + 1);
-      final end = now.isBefore(dayEnd) ? now : dayEnd;
-      if (end.isAfter(cursor)) {
-        accumulate(
-          (byDay[cursor] ?? const <TimeEntry>[])
-            ..sort((a, b) => a.startAt.compareTo(b.startAt)),
-          windowStart: cursor,
-          windowEnd: end,
-        );
-      }
-      cursor = dayEnd;
+    for (final spec in tlRowSpecs(
+      [..._entries]..sort((a, b) => a.startAt.compareTo(b.startAt)),
+      now: now,
+      density: TlDensity.compact,
+      includeIdle: true,
+      gapStart: _anchor,
+      gapEnd: now.isBefore(dayEnd) ? now : dayEnd,
+    )) {
+      final from = spec.idleFrom;
+      final to = spec.idleTo;
+      if (from != null && to != null) total += to.difference(from);
     }
     return total;
   }
@@ -498,16 +449,15 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               ],
               if (_viewEntries) ...[
                 const SizedBox(height: 12),
-                // 24h 概览条：一天形状的全局导航（多日跨度下无单日坐标，隐藏）。
-                // 空日照画（只有底色与现在线）——与有记录时同一条、同位置。
-                if (_spanIndex == 0)
-                  TlOverviewStrip(
-                    entries: _entries,
-                    unassignedActivityId: _unassignedId,
-                    dayStart: range.$1,
-                    now: now,
-                    onEntryTap: (e) => _openEditor(entry: e),
-                  ),
+                // 24h 概览条：一天形状的全局导航。空日照画（只有底色、
+                // 无事项灰块与现在线）——与有记录时同一条、同位置。
+                TlOverviewStrip(
+                  entries: _entries,
+                  unassignedActivityId: _unassignedId,
+                  dayStart: range.$1,
+                  now: now,
+                  onEntryTap: (e) => _openEditor(entry: e),
+                ),
                 const SizedBox(height: 4),
               ],
             ],
@@ -533,8 +483,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       child: Stack(
         children: [
           body,
-          if (_viewEntries && _entries.isNotEmpty && _spanIndex == 0)
-            _buildNowButton(now),
+          if (_viewEntries && _entries.isNotEmpty) _buildNowButton(now),
         ],
       ),
     );
@@ -579,33 +528,29 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   /// 滚动到 [time] 附近（该时刻之前 30 分钟处，留一点上下文）。
   ///
   /// 偏移用 [tlRowSpecs] 累加成**真实**行高之和（比例密度与空闲行都会改变
-  /// 行位置，按固定 36px × 行号估算会跳偏）。仅在单日视图可用——多日视图
-  /// 还有日头与分组间距，直接回顶更可靠。
+  /// 行位置，按固定 36px × 行号估算会跳偏）。
   void _scrollToTime(DateTime time, {required bool animate}) {
     final origin = _entriesOrigin;
     if (origin == null || !_scroll.hasClients) return;
 
-    double target = origin;
-    if (_spanIndex == 0) {
-      final sorted = [..._entries]
-        ..sort((a, b) => a.startAt.compareTo(b.startAt));
-      final specs = tlRowSpecs(
-        sorted,
-        now: DateTime.now(),
-        density: _density,
-        includeIdle: true,
-        windowStart: _range.$1,
-        windowEnd: _range.$2,
-      );
-      final pivot = time.subtract(const Duration(minutes: 30));
-      var offset = 0.0;
-      for (final spec in specs) {
-        final entry = spec.entry;
-        if (entry != null && !entry.startAt.isBefore(pivot)) break;
-        offset += spec.height;
-      }
-      target += offset;
+    var target = origin;
+    final sorted = [..._entries]..sort((a, b) => a.startAt.compareTo(b.startAt));
+    final specs = tlRowSpecs(
+      sorted,
+      now: DateTime.now(),
+      density: _density,
+      includeIdle: true,
+      windowStart: _range.$1,
+      windowEnd: _range.$2,
+    );
+    final pivot = time.subtract(const Duration(minutes: 30));
+    var offset = 0.0;
+    for (final spec in specs) {
+      final entry = spec.entry;
+      if (entry != null && !entry.startAt.isBefore(pivot)) break;
+      offset += spec.height;
     }
+    target += offset;
     target = (target - 60).clamp(0.0, _scroll.position.maxScrollExtent);
     if (animate) {
       _scroll.animateTo(
@@ -631,115 +576,44 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     );
   }
 
-  /// 条目区 slivers：单日一个无头分组；多日按日期倒序分组（粘性日头）。
+  /// 条目区 slivers：单日一个无头分组。
+  ///
+  /// 跨度固定为单日（三天/本周入口已移除），因此不再有多日分组与粘性
+  /// 日头；跨日浏览用工具栏的左右步进与日历。
   List<Widget> _buildEntrySlivers({
     required TlRowMetrics metrics,
     required DateTime now,
   }) {
     final sorted = [..._entries]..sort((a, b) => a.startAt.compareTo(b.startAt));
-    final sections = <Widget>[];
-
-    if (_spanIndex == 0) {
-      // 单日：无日头，条目区起点用零高度探针测量（跳到现在用）。
-      sections.add(
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          sliver: SliverToBoxAdapter(
-            child: SizedBox(key: _entriesOriginKey, height: 0),
-          ),
+    // 条目区起点用零高度探针测量（跳到现在用）。
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        sliver: SliverToBoxAdapter(
+          child: SizedBox(key: _entriesOriginKey, height: 0),
         ),
-      );
-      sections.add(
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          sliver: TlTimelineSection(
-            entries: sorted,
-            now: now,
-            unassignedActivityId: _unassignedId,
-            metrics: metrics,
-            density: _density,
-            windowStart: _range.$1,
-            windowEnd: _range.$2,
-            onEntryTap: (e) => _openEditor(entry: e),
-            showIdle: true,
-            // 仅今天可补记（add 指令锚定今日，见 [_canFillIdle]）。
-            onIdleTap: _canFillIdle
-                ? (start, end) =>
-                      _openEditor(initialStart: start, initialEnd: end)
-                : null,
-            categoryLabelOf: (e) => _categoryLabels[e.activityId],
-          ),
+      ),
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        sliver: TlTimelineSection(
+          entries: sorted,
+          now: now,
+          unassignedActivityId: _unassignedId,
+          metrics: metrics,
+          density: _density,
+          windowStart: _range.$1,
+          windowEnd: _range.$2,
+          onEntryTap: (e) => _openEditor(entry: e),
+          showIdle: true,
+          // 仅今天可补记（add 指令锚定今日，见 [_canFillIdle]）。
+          onIdleTap: _canFillIdle
+              ? (start, end) =>
+                    _openEditor(initialStart: start, initialEnd: end)
+              : null,
+          categoryLabelOf: (e) => _categoryLabels[e.activityId],
         ),
-      );
-      return sections;
-    }
-
-    final byDay = <DateTime, List<TimeEntry>>{};
-    for (final e in sorted) {
-      final d = DateTime(e.startAt.year, e.startAt.month, e.startAt.day);
-      byDay.putIfAbsent(d, () => []).add(e);
-    }
-    // 默认只展开锚点日：切到"本周"不会一次铺开几百行。
-    final anchorDay = DateTime(_anchor.year, _anchor.month, _anchor.day);
-    // 组头覆盖：范围内**已有记录的日子** + **已经过去的空日子**（整天都是
-    // 「无事项」，要能看见）。纯未来的空日子不列——那里没有已发生的时间。
-    final elapsedDays = <DateTime>[];
-    var cursor = DateTime(_anchor.year, _anchor.month, _anchor.day);
-    while (cursor.isBefore(_range.$2)) {
-      if (now.isAfter(cursor)) elapsedDays.add(cursor);
-      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
-    }
-    final daySet = <DateTime>{...byDay.keys, ...elapsedDays};
-    // 范围内一条记录都没有且还没到今天时，仍保留锚点日的组头（0 条、
-    // 可折叠）——空跨度的骨架与有记录时一致，不退化成整块空态。
-    final days = daySet.isEmpty
-        ? [anchorDay]
-        : (daySet.toList()..sort((a, b) => b.compareTo(a)));
-    for (final day in days) {
-      final isAnchor = day == anchorDay;
-      final collapsed = isAnchor
-          ? _anchorCollapsed
-          : !_expandedDays.contains(day);
-      sections.add(
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            day == days.first ? 12 : 8,
-            24,
-            day == days.last ? 40 : 0,
-          ),
-          sliver: TlTimelineSection(
-            day: day,
-            entries: byDay[day] ?? const [],
-            now: now,
-            unassignedActivityId: _unassignedId,
-            metrics: metrics,
-            density: _density,
-            windowStart: _range.$1,
-            windowEnd: _range.$2,
-            collapsed: collapsed,
-            onToggleCollapsed: () => setState(() {
-              if (isAnchor) {
-                _anchorCollapsed = !_anchorCollapsed;
-              } else if (collapsed) {
-                _expandedDays.add(day);
-              } else {
-                _expandedDays.remove(day);
-              }
-            }),
-            onEntryTap: (e) => _openEditor(entry: e),
-            showIdle: true,
-            // 仅今天可补记（add 指令锚定今日，见 [_canFillIdle]）。
-            onIdleTap: _canFillIdle
-                ? (start, end) =>
-                      _openEditor(initialStart: start, initialEnd: end)
-                : null,
-            categoryLabelOf: (e) => _categoryLabels[e.activityId],
-          ),
-        ),
-      );
-    }
-    return sections;
+      ),
+    ];
   }
 
   Widget _buildToolbar() {
@@ -775,18 +649,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           tooltip: l10n.todayNextDay,
           icon: const Icon(Icons.chevron_right_rounded),
           onPressed: () => _shift(1),
-        ),
-        _segmented(
-          options: [l10n.tlSpanToday, l10n.tlSpanThree, l10n.tlSpanWeek],
-          selected: _spanIndex,
-          onSelect: (i) {
-            if (i == _spanIndex) return;
-            // 跨度切换会改变内容高度与分组结构：位置缓存对新布局无意义，
-            // 回顶更可预期（否则会停在旧跨度的偏移上）。
-            _offsets.clear();
-            _pendingRestore = _anchor;
-            setState(() => _spanIndex = i);
-          },
         ),
         _segmented(
           options: [l10n.tlViewEntries, l10n.tlViewLogs],

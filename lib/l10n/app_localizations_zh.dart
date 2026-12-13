@@ -1239,15 +1239,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tlAdd => '添加条目';
 
   @override
-  String get tlSpanToday => '今天';
-
-  @override
-  String get tlSpanThree => '三天';
-
-  @override
-  String get tlSpanWeek => '本周';
-
-  @override
   String get tlViewEntries => '条目';
 
   @override
@@ -1270,11 +1261,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tlLogsEmpty => '暂无操作日志';
-
-  @override
-  String tlEntriesCount(Object n) {
-    return '$n 条记录';
-  }
 
   @override
   String get tlUncoveredSummary => '无事项';

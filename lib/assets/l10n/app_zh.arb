@@ -423,9 +423,6 @@
   "entryDeleteTitle": "删除这条记录？",
   "entryDeleteHint": "删除后可通过全局撤销恢复。",
   "tlAdd": "添加条目",
-  "tlSpanToday": "今天",
-  "tlSpanThree": "三天",
-  "tlSpanWeek": "本周",
   "tlViewEntries": "条目",
   "tlViewLogs": "日志",
   "tlLongest": "最长连续",
@@ -434,7 +431,6 @@
   "tlFutureBanner": "未来日期暂无记录——这是正常状态，开始记录后这里会显示条目。",
   "tlNow": "现在",
   "tlLogsEmpty": "暂无操作日志",
-  "tlEntriesCount": "{n} 条记录",
   "tlUncoveredSummary": "无事项",
   "tlUncoveredGap": "无事项 {duration}",
   "@tlUncoveredGap": {
