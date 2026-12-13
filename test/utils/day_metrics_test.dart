@@ -9,6 +9,11 @@ import 'package:timetrack2/viewmodels/time_entry.dart';
 /// 1. **不随筛选联动**——纯函数只吃全量条目，没有筛选参数；
 /// 2. **分类指标含子孙分类**（scope = 自身 + descendants）；
 /// 3. **目标失效显示占位**（resolved=false），不静默消失。
+///
+/// **覆盖边界（如实声明）**：第 1 条在本文件**无法被真正验证**——
+/// `computePinnedMetrics` 签名本就没有筛选参数，测试怎么写都恒真。真正需要
+/// 防的回归在调用侧（今日页是否把「筛选后的条目」传给本函数），由
+/// `test/ui/timer_today_test.dart` 的「常驻指标不随分类筛选变化」守护。
 void main() {
   final day0 = DateTime(2026, 12, 1);
 
@@ -54,7 +59,7 @@ void main() {
   }
 
   group('内置指标', () {
-    test('activityCount 按活动去重（3 条记录同属 1 活动 → 1）', () {
+    test('activityCount 按活动去重（3 条记录分属 2 个活动 → 2）', () {
       final entries = [
         entry(
           id: 'e1',

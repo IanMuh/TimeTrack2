@@ -160,12 +160,14 @@ void main() {
     });
 
     test('SocketException：持续失败耗尽重试后上抛原异常', () async {
-      // failures 必须 ≥ maxAttempts 才触发耗尽路径（首次 + 重试全失败）；
-      // 用 maxAttempts 表达（非魔法数字——失败次数再多语义不变，只是确保
-      // 永不成功），且足够大以抵御 postgrest 内部兜底尝试的叠加。
+      // failures 必须 ≥ maxAttempts 才触发耗尽路径（首次 + 重试全失败），
+      // 显式用同一常量表达（避免魔法数字，也避免与文件头「POST 每次失败都
+      // 透传到 _withRetry、SDK 内层不重试」的结论矛盾）。
+      const maxAttempts = 3;
       final exhaust = buildGateway(
         error: () => const SocketException('connection reset'),
-        failures: 20,
+        failures: maxAttempts,
+        maxAttempts: maxAttempts,
       );
       await expectLater(
         pushOnce(exhaust),
@@ -317,12 +319,21 @@ void main() {
     test('证书变体正样本：certificate has expired / bad certificate 均不重试', () async {
       // 覆盖 _isCertificateFailureMessage 其余关键词子集（防某一关键词回归
       // 丢失时该变体被误归入瞬时重试分支）。
+      // **覆盖实现全部 13 个关键词**（原只覆盖 5 个）：删掉任一关键词的回归
+      // 都会让对应变体落入瞬时重试分支，而这批断言能逐条检出。
       for (final message in [
-        'certificate has expired',
+        'CERTIFICATE_VERIFY_FAILED', // Android/iOS 常见 OS 错误
         'bad certificate',
-        'unable to verify the first certificate',
+        'unknown ca',
         'self signed certificate',
         'certificate is not yet valid',
+        'certificate has expired',
+        'certificate is expired',
+        'hostname mismatch',
+        'the certificate was not trusted',
+        'unable to verify the first certificate',
+        'certificate is not valid for this host',
+        'unable to get local issuer certificate',
       ]) {
         var attempts = 0;
         final gateway = buildGateway(
