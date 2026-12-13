@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../components/activity_color_dot.dart';
 import '../components/tnum_text.dart';
+import '../constants/app_constants.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/date_time_ext.dart' show formatDurationCompact;
 import '../utils/time_format.dart';
@@ -734,10 +735,14 @@ class TlTimelineSection extends StatelessWidget {
   }
 }
 
-/// 空闲空隙行（24px）：`······ 空闲 15 分钟 ··· ＋ 补记 ······`。
+/// 无事项行（24px）：`━━ 无事项 15 分钟 ━━ ＋ 补记 ━━`。
 ///
 /// 把"没有记录的时间"显式画出来：时间轴视觉连续、一眼看出漏记多少，
 /// 点"补记"直接用该区间预填新增对话框。
+///
+/// **带底色与色条**（与饼图/柱图的「无事项」灰 `uncoveredTimeColor` 同一
+/// 色系）：此前只有一条细分割线，扫视时间轴时这一段与条目行无法区分；
+/// 现在整行铺一层淡灰底 + 左侧色条，形状上就是"一段时间"而不是"一条分隔线"。
 class _IdleRow extends StatelessWidget {
   const _IdleRow({
     required this.label,
@@ -754,41 +759,59 @@ class _IdleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final line = Expanded(
-      child: Divider(
-        height: 1,
-        thickness: 1,
-        color: scheme.outlineVariant.withValues(alpha: 0.7),
-      ),
-    );
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // 「无事项」色（与饼图/柱图同源）：深色主题下提亮一档，否则灰底在暗色
+    // 卡片上几乎不可见。
+    final uncovered = Color(AppConstants.uncoveredTimeColor);
+    // 深色主题下淡灰底几乎不可见（暗底上 10% 白灰≈背景），提浓到 0.24；
+    // 浅色主题保持 0.28——足够区分但不会抢过条目行。
+    final rowTint = dark
+        ? uncovered.withValues(alpha: 0.24)
+        : uncovered.withValues(alpha: 0.28);
+    final barColor = dark
+        ? Color.lerp(uncovered, Colors.white, 0.35)!
+        : uncovered;
+    final textColor = dark ? const Color(0xffa1a1aa) : const Color(0xff52525b);
+
     final fill = fillLabel;
     final tap = onFill;
     return InkWell(
       onTap: tap,
-      child: SizedBox(
+      child: Container(
         height: kTlIdleRowHeight,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            children: [
-              line,
+        // 整行淡灰底：让空档在时间轴上成为一段"可扫视的区域"而不是一条线。
+        decoration: BoxDecoration(
+          color: rowTint,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          children: [
+            // 左侧色轨：贯穿整行高、与条目行的色轨同位同宽——空档在视觉上
+            // 是时间轴的一段，而不是夹在行间的一条分隔线。
+            Container(width: 3, color: barColor),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(fontSize: 10.5, color: textColor),
+            ),
+            if (fill != null) ...[
               const SizedBox(width: 8),
+              Icon(Icons.add_rounded, size: 11, color: scheme.primary),
               Text(
-                label,
-                style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                fill,
+                style: TextStyle(fontSize: 10.5, color: scheme.primary),
               ),
-              if (fill != null) ...[
-                const SizedBox(width: 8),
-                Icon(Icons.add_rounded, size: 11, color: scheme.primary),
-                Text(
-                  fill,
-                  style: TextStyle(fontSize: 10.5, color: scheme.primary),
-                ),
-              ],
-              const SizedBox(width: 8),
-              line,
             ],
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Divider(
+                height: 1,
+                thickness: 1,
+                color: barColor.withValues(alpha: dark ? 0.5 : 0.75),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
         ),
       ),
     );
