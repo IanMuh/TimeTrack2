@@ -122,6 +122,9 @@ class UndoStore {
   /// （防误清 redo）；并发 restore 直接拒绝（防同一记录重复 apply）。
   bool _executing = false;
 
+  /// dispose 在恢复执行期被调用时置位，由 _restore 的 finally 补清栈。
+  bool _disposePending = false;
+
   /// 是否可撤销 / 可重做。
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
@@ -229,6 +232,11 @@ class UndoStore {
       return result;
     } finally {
       _executing = false;
+      if (_disposePending) {
+        _disposePending = false;
+        _undoStack.clear();
+        _redoStack.clear();
+      }
     }
   }
 
@@ -289,7 +297,11 @@ class UndoStore {
     // source.removeLast()，中途清空会抛 StateError，使 undo() 从"恒返回
     // AppResult"退化为异常结束。
     if (_executing) {
-      debugPrint('UndoStore: dispose 跳过恢复执行期的清栈');
+      // **延迟清栈**：dispose 没有"恢复结束后重试"入口，若直接跳过，本次会话
+      // 的快照与 applier 闭包会永久留在栈里（dispose 的内存释放承诺失效）。
+      // 置标记，由 _restore 的 finally 在复位 _executing 后补清。
+      _disposePending = true;
+      debugPrint('UndoStore: dispose 延迟到恢复结束后清栈');
     } else {
       _undoStack.clear();
       _redoStack.clear();

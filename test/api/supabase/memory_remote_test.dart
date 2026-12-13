@@ -738,4 +738,58 @@ void main() {
       );
     });
   });
+  group('seedRemoteOnly 的 fail-fast 校验（防幽灵行）', () {
+    late MemoryRemote remote;
+    setUp(() => remote = MemoryRemote());
+
+    test('userId 为空/纯空白 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(() => remote.seedRemoteOnly('activities', 'a1', t, userId: ''),
+          throwsArgumentError);
+      expect(() => remote.seedRemoteOnly('activities', 'a1', t, userId: '   '),
+          throwsArgumentError);
+    });
+
+    test('id 为空/纯空白 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(() => remote.seedRemoteOnly('activities', '', t, userId: 'u1'),
+          throwsArgumentError);
+    });
+
+    test('idKey 与表类型不匹配 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      // 常规表传 user_id
+      expect(
+        () => remote.seedRemoteOnly('activities', 'a1', t,
+            userId: 'u1', idKey: 'user_id'),
+        throwsArgumentError,
+      );
+      // profile_settings 传默认 id
+      expect(
+        () => remote.seedRemoteOnly('profile_settings', 'u1', t, userId: 'u1'),
+        throwsArgumentError,
+      );
+    });
+
+    test('profile_settings 的 id != userId → ArgumentError（防行内键覆盖）', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(
+        () => remote.seedRemoteOnly('profile_settings', 'id-1', t,
+            userId: 'user-1', idKey: 'user_id'),
+        throwsArgumentError,
+        reason: 'map 字面量里 user_id 会覆盖 idKey，导致按真网关查询"无此行"',
+      );
+    });
+
+    test('合法参数可落库（id == userId 的 profile_settings）', () async {
+      final t = DateTime.utc(2026, 8, 10);
+      remote.seedRemoteOnly('profile_settings', 'user-1', t,
+          userId: 'user-1', idKey: 'user_id');
+      final result = await remote.fetchRowsSince(
+        table: 'profile_settings',
+        userId: 'user-1',
+      );
+      expect(result.rows, hasLength(1), reason: '合法行应可被拉取');
+    });
+  });
 }

@@ -290,7 +290,8 @@ class LanStore {
         if (_disposed) return;
       }
       if (_clientPeer == null) {
-        _lastError = '尚未配对 LAN 主机';
+        // reloadPeer 已落的"读取失败"文案优先保留（真正原因不是"未配对"）。
+        _lastError ??= '尚未配对 LAN 主机';
         onChanged?.call();
         return;
       }
