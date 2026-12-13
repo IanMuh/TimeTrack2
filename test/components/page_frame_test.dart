@@ -7,7 +7,7 @@ void main() {
   test('布局令牌按方案锁定（断点/内容宽）', () {
     expect(AppBreakpoints.compact, 600);
     expect(AppBreakpoints.expanded, 840);
-    expect(AppBreakpoints.wide, 1280);
+    expect(AppBreakpoints.masterDetail, 1200);
     expect(AppContentWidth.timer, 1440);
     expect(AppContentWidth.today, 1440);
     expect(AppContentWidth.stats, 1440);

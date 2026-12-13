@@ -14,6 +14,7 @@ import 'package:timetrack2/data/repositories/settings_repository.dart';
 import 'package:timetrack2/data/repositories/sync_peer_store.dart';
 import 'package:timetrack2/data/repositories/time_entry_repository.dart';
 import 'package:timetrack2/data/sync/sync_bundle_codec.dart';
+import 'package:timetrack2/data/sync/sync_bundle.dart';
 import 'package:timetrack2/data/sync/sync_bundle_repository.dart';
 import 'package:timetrack2/utils/result.dart';
 
@@ -680,4 +681,86 @@ void main() {
       }
     });
   });
+  test('导出失败：返回"合并已提交但导出失败"专属文案（非通用服务器错误）', () async {
+    // 服务端在导出前已完成 mergeBundle（数据已提交）。若导出抛错走通用 500，
+    // 客户端会以为"整次同步失败"；专属文案让客户端知道合并已生效。
+    final host = await LanHarness.create();
+    final clientSide = await LanHarness.create();
+    final flaky = _ExportThrowingBundleRepository(
+      database: host.db,
+      activities: host.activities,
+      categories: host.categories,
+      timeEntries: host.entries,
+      actionLogs: host.actionLogs,
+      settings: host.settings,
+    );
+    final server = LanSyncServer(
+      bundleRepository: flaky,
+      peerStore: host.peerStore,
+      sourceDeviceId: 'host-dev',
+      bindAddress: InternetAddress.loopbackIPv4,
+    );
+    final started = await server.start(preferredPort: 0);
+    expect(started.isSuccess, isTrue);
+    final port = server.boundPort!;
+    final client = LanSyncClient(
+      bundleRepository: clientSide.syncBundle,
+      peerStore: clientSide.peerStore,
+      deviceId: 'client-dev',
+      deviceName: '客户端电脑',
+    );
+    try {
+      // 先正常配对（此时不抛错）。
+      final code = server.generatePairingCode(deviceId: 'client-dev');
+      final paired = await client.pair(
+        host: '127.0.0.1',
+        port: port,
+        pairingCode: code,
+      );
+      expect(paired.isSuccess, isTrue, reason: '配对应成功');
+
+      // 让导出失败后再同步一次。
+      flaky.failExport = true;
+      final result = await client.syncNow();
+
+      expect(result.isSuccess, isFalse);
+      expect(
+        result.when(onSuccess: (_) => '', onFailure: (m) => m),
+        contains('合并已提交但导出失败'),
+        reason: '须区分"合并已提交、仅导出失败"与通用服务器错误',
+      );
+    } finally {
+      await server.stop();
+      await host.close();
+      await clientSide.close();
+    }
+  });
+}
+
+/// exportBundle 可开关抛错的仓储（验证"合并已提交但导出失败"的独立错误路径）。
+class _ExportThrowingBundleRepository extends SyncBundleRepository {
+  _ExportThrowingBundleRepository({
+    required super.database,
+    required super.activities,
+    required super.categories,
+    required super.timeEntries,
+    required super.actionLogs,
+    required super.settings,
+  });
+
+  bool failExport = false;
+
+  @override
+  Future<SyncBundle> exportBundle({
+    required String sourceDeviceId,
+    DateTime? exportedAt,
+  }) {
+    if (failExport) {
+      throw StateError('模拟导出失败（requireValue 抛错形态）');
+    }
+    return super.exportBundle(
+      sourceDeviceId: sourceDeviceId,
+      exportedAt: exportedAt,
+    );
+  }
 }

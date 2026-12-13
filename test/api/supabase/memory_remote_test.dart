@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timetrack2/api/supabase/supabase_remote_tables.dart';
 
 import 'memory_remote.dart';
 
@@ -724,6 +725,89 @@ void main() {
       );
       expect(ok.rows, isEmpty,
           reason: '合法边界（pageSize=上限、page=0）正常返回空页');
+    });
+
+    test('mock 的 pageSize 上限镜像与生产常量一致（防漂移）', () {
+      // memory_remote 因依赖方向不反向 import 生产实现，用镜像常量；
+      // 生产调低/调高上限时此断言失败，提醒同步 mock（否则 mock 放行而真
+      // 网关抛 ArgumentError，产生假阳性）。
+      expect(
+        MemoryRemote.remoteMaxPageSizeMirror,
+        SupabaseRemoteTables.remoteMaxPageSize,
+        reason: 'mock 镜像常量须与生产 remoteMaxPageSize 一致',
+      );
+    });
+  });
+  group('seedRemoteOnly 的 fail-fast 校验（防幽灵行）', () {
+    late MemoryRemote remote;
+    setUp(() => remote = MemoryRemote());
+
+    test('userId 为空/纯空白 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(() => remote.seedRemoteOnly('activities', 'a1', t, userId: ''),
+          throwsArgumentError);
+      expect(() => remote.seedRemoteOnly('activities', 'a1', t, userId: '   '),
+          throwsArgumentError);
+    });
+
+    test('id 为空/纯空白 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(() => remote.seedRemoteOnly('activities', '', t, userId: 'u1'),
+          throwsArgumentError);
+      // 纯空白同样拒绝（实现是 `id.trim().isEmpty`，若改成 `id.isEmpty` 该断言
+      // 会失败——与用例名"空/纯空白"一致）。
+      expect(
+        () => remote.seedRemoteOnly('activities', '   ', t, userId: 'u1'),
+        throwsArgumentError,
+      );
+    });
+
+    test('idKey 与表类型不匹配 → ArgumentError', () {
+      final t = DateTime.utc(2026, 8, 10);
+      // 常规表传 user_id
+      expect(
+        () => remote.seedRemoteOnly('activities', 'a1', t,
+            userId: 'u1', idKey: 'user_id'),
+        throwsArgumentError,
+      );
+      // profile_settings 传默认 id
+      expect(
+        () => remote.seedRemoteOnly('profile_settings', 'u1', t, userId: 'u1'),
+        throwsArgumentError,
+      );
+    });
+
+    test('profile_settings 的 id != userId → ArgumentError（防行内键覆盖）', () {
+      final t = DateTime.utc(2026, 8, 10);
+      expect(
+        () => remote.seedRemoteOnly('profile_settings', 'id-1', t,
+            userId: 'user-1', idKey: 'user_id'),
+        throwsArgumentError,
+        reason: 'map 字面量里 user_id 会覆盖 idKey，导致按真网关查询"无此行"',
+      );
+    });
+
+    test('合法参数可落库（默认 idKey 的常规表）', () async {
+      final t = DateTime.utc(2026, 8, 10);
+      // 覆盖默认 idKey='id' 分支：若 expectedIdKey 写反（把默认 id 判为非法），
+      // 本组原先只有 profile_settings 正向用例，缺口无法暴露。
+      remote.seedRemoteOnly('activities', 'a1', t, userId: 'u1');
+      final result = await remote.fetchRowsSince(
+        table: 'activities',
+        userId: 'u1',
+      );
+      expect(result.rows, hasLength(1), reason: '常规表默认 idKey 应可落库并被拉取');
+    });
+
+    test('合法参数可落库（id == userId 的 profile_settings）', () async {
+      final t = DateTime.utc(2026, 8, 10);
+      remote.seedRemoteOnly('profile_settings', 'user-1', t,
+          userId: 'user-1', idKey: 'user_id');
+      final result = await remote.fetchRowsSince(
+        table: 'profile_settings',
+        userId: 'user-1',
+      );
+      expect(result.rows, hasLength(1), reason: '合法行应可被拉取');
     });
   });
 }

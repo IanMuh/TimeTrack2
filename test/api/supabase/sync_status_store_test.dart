@@ -337,20 +337,43 @@ void main() {
         expect(result.isSuccess, isFalse,
             reason: '损坏游标下 markSuccess 显式失败，不静默重置');
 
-        // 失败路径不得产生部分写入：损坏值保持原样，目标/错误键不被触碰。
+        // 失败路径不得产生部分写入：损坏值保持原样，**既有**目标/错误不被
+        // 覆盖或清除。
+        // **预置既有状态（r 修复）**：原用例在全新库上只断言"这两类键不存在"
+        // ——只能证明失败没新增键，无法验证不会覆盖/清除已有值（而"无部分
+        // 写入"的语义正是后者）。
+        await db.into(db.appMetadata).insertOnConflictUpdate(
+              AppMetadataCompanion.insert(
+                key: AppMetadataKeys.lastSyncTarget,
+                value: 'existing-target',
+              ),
+            );
+        await db.into(db.appMetadata).insertOnConflictUpdate(
+              AppMetadataCompanion.insert(
+                key: AppMetadataKeys.lastSyncError,
+                value: 'existing-error',
+              ),
+            );
+        final before = {
+          for (final r in await db.select(db.appMetadata).get()) r.key: r.value,
+        };
+
+        // 再触发一次失败（预置状态后）。
+        final failedAgain = await store.markSuccess(
+          syncedAt: DateTime.now().toUtc().subtract(const Duration(minutes: 30)),
+          target: SyncTarget.supabase,
+        );
+        expect(failedAgain.isSuccess, isFalse);
+
         final rows = await db.select(db.appMetadata).get();
-        expect(
-          rows.where((r) => r.key == AppMetadataKeys.lastSyncAt).single.value,
-          'not-a-date',
-        );
-        expect(
-          rows.any((r) => r.key == AppMetadataKeys.lastSyncTarget),
-          isFalse,
-        );
-        expect(
-          rows.any((r) => r.key == AppMetadataKeys.lastSyncError),
-          isFalse,
-        );
+        final after = {for (final r in rows) r.key: r.value};
+        expect(after[AppMetadataKeys.lastSyncAt], 'not-a-date',
+            reason: '损坏值保持原样');
+        expect(after[AppMetadataKeys.lastSyncTarget], 'existing-target',
+            reason: '失败路径不得覆盖既有目标');
+        expect(after[AppMetadataKeys.lastSyncError], 'existing-error',
+            reason: '失败路径不得清除既有错误记录');
+        expect(after.length, before.length, reason: '失败路径不得新增键');
       } finally {
         await db.close();
       }
@@ -650,13 +673,32 @@ void main() {
               .isSuccess,
           isTrue,
         );
-        // reset 按分区：user-A 的 reset 不影响 user-B
+        // reset 按分区：**先给 user-A 建立状态**（原用例在空分区上 reset，
+        // 只验证了"不影响 user-B"，未验证 A 自己的三字段被清）。
+        await store.markSuccess(
+          syncedAt: t.add(const Duration(minutes: 2)),
+          target: SyncTarget.supabase,
+          userId: 'user-A',
+        );
+        await store.markFailure('A 的失败记录', userId: 'user-A');
+        final aBefore = (await store.read(userId: 'user-A')).requireValue();
+        expect(aBefore.lastSuccessfulSyncAt, isNotNull,
+            reason: '前置：user-A 已有游标');
+        expect(aBefore.lastTarget, isNotNull, reason: '前置：user-A 已有目标');
+        expect(aBefore.lastError, isNotNull, reason: '前置：user-A 已有失败记录');
         await store.markSuccess(
           syncedAt: t.add(const Duration(minutes: 1)),
           target: SyncTarget.supabase,
           userId: 'user-B',
         );
+
         expect((await store.reset(userId: 'user-A')).isSuccess, isTrue);
+        // user-A 三字段均被清除（这才是 reset 的本职）。
+        final aAfter = (await store.read(userId: 'user-A')).requireValue();
+        expect(aAfter.lastSuccessfulSyncAt, isNull, reason: 'A 游标已清');
+        expect(aAfter.lastTarget, isNull, reason: 'A 目标已清');
+        expect(aAfter.lastError, isNull, reason: 'A 错误已清');
+        // user-B 不受影响。
         final bAfter = (await store.read(userId: 'user-B')).requireValue();
         expect(bAfter.lastSuccessfulSyncAt, isNotNull,
             reason: 'user-A 的 reset 不得清 user-B 状态');

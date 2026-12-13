@@ -18,6 +18,10 @@ void main() {
       expect(readBool('TRUE'), isTrue);
       expect(readBool(' false '), isFalse, reason: '忽略大小写与空白');
       expect(readBool(null), isFalse);
+      // 空串/纯空白刻意回退 false（trim 后不匹配任何真值）——锁住该行为，
+      // 防将来改成"非 'false' 即 true"时空串悄悄变成 true。
+      expect(readBool(''), isFalse, reason: '空串回退 false');
+      expect(readBool('   '), isFalse, reason: '纯空白回退 false');
     });
 
     test('无法识别的值回退 false', () {
@@ -44,6 +48,12 @@ void main() {
       expect(readNullableString('abc'), 'abc');
       expect(readNullableString(null), isNull);
       expect(readNullableString(123), isNull);
+      // **空串是 String 而非 null（语义边界）**：调用方常用 `field != null`
+      // 判断"字段是否存在"，'' 与 null 的差异会影响行为——显式锁定。
+      expect(readNullableString(''), '',
+          reason: '空串是 String，返回 '' 而不是 null');
+      expect(readNullableString('   '), '   ',
+          reason: '纯空白同样原样返回（不做 trim）');
     });
   });
 
@@ -126,6 +136,28 @@ void main() {
       expect(() => readDateTime(null), throwsFormatException);
       expect(() => readDateTime('not-a-date'), throwsFormatException);
       expect(() => readDateTime(12345), throwsFormatException);
+    });
+
+    test('fieldName 参与异常消息（文档承诺的调试能力）', () {
+      // fieldName 是文档承诺的定位能力：异常消息应包含字段名，便于在多个
+      // 时间字段的 fromMap 里定位到底哪个坏了。原先只断言异常类型，实现
+      // 丢掉 fieldName 也不会失败。
+      expect(
+        () => readDateTime('not-a-date', fieldName: 'updated_at'),
+        throwsA(isA<FormatException>()
+            .having((e) => e.message, 'message', contains('updated_at'))),
+      );
+      expect(
+        () => readDateTime(null, fieldName: 'start_at'),
+        throwsA(isA<FormatException>()
+            .having((e) => e.message, 'message', contains('start_at'))),
+      );
+      // 默认 fieldName 也应出现在消息里（不静默吞掉）。
+      expect(
+        () => readDateTime('bad'),
+        throwsA(isA<FormatException>()
+            .having((e) => e.message, 'message', contains('时间字段'))),
+      );
     });
 
     test('readNullableDateTime：非法非空值返回 null，绝不伪造时间戳', () {

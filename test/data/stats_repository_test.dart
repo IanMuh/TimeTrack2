@@ -45,13 +45,18 @@ Future<Activity> seedActivity(
   String? name,
   int color = 0xff2563eb,
 }) async {
+  // 默认名用自增序号（原用 DateTime.now() 微秒取模 100000，同一微秒窗口内
+  // 可能重名导致间歇性失败；且依赖真实时钟）。
+  _activitySeq += 1;
   final result = await h.activities.createActivity(
-    name: name ?? '活动${DateTime.now().microsecondsSinceEpoch % 100000}',
+    name: name ?? '活动$_activitySeq',
     color: color,
     isOneOff: false,
   );
   return result.requireValue();
 }
+
+int _activitySeq = 0;
 
 Future<ActivityCategory> seedCategory(
   TestHarness h, {
@@ -85,7 +90,7 @@ void main() {
     setUp(() => h = TestHarness());
     tearDown(() => h.close());
 
-    test('范围过滤：只统计 [start, end) 内起点的未删条目', () async {
+    test('按起点过滤：范围内起点的条目计入，范围外排除', () async {
       final a = await seedActivity(h, name: 'A');
       await seedEntry(h, activityId: a.id, startAt: _t(10), endAt: _t(10, 30));
       await seedEntry(h, activityId: a.id, startAt: _t(10, 30), endAt: _t(11));

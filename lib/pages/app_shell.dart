@@ -752,11 +752,15 @@ class _AppShellState extends ConsumerState<AppShell>
             children: [
               CircleAvatar(
                 radius: 18,
-                backgroundColor: const Color(0x14ef4444),
-                child: const Icon(
+                // 错误色走主题（深/浅各自适配，与 colorScheme.error 一致）。
+                backgroundColor: Theme.of(dialogContext)
+                    .colorScheme
+                    .error
+                    .withValues(alpha: 0.08),
+                child: Icon(
                   Icons.lock_outline,
                   size: 20,
-                  color: Color(0xffdc2626),
+                  color: Theme.of(dialogContext).colorScheme.error,
                 ),
               ),
               const SizedBox(width: 12),
@@ -770,9 +774,9 @@ class _AppShellState extends ConsumerState<AppShell>
                     ),
                     Text(
                       l10n.forcedUpdateSubtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xffef4444),
+                        color: Theme.of(dialogContext).colorScheme.error,
                       ),
                     ),
                   ],

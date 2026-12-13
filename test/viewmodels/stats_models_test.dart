@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timetrack2/viewmodels/selection_tree.dart';
 import 'package:timetrack2/viewmodels/stats/stats_models.dart';
+import 'package:timetrack2/viewmodels/stats/stats_snapshot.dart';
 
 void main() {
   group('StatsEntrySlice', () {
@@ -197,7 +198,7 @@ void main() {
       expect(updated.color, 0xff2563eb);
     });
 
-    test('等值语义：按 id 判等（统计字段变化不反映在 ==）', () {
+    test('等值语义：全部展示字段参与判等（数值变化必须反映在 ==）', () {
       final row = StatsGroupRow(
         id: 'cat:c1',
         label: '工作',
@@ -205,17 +206,21 @@ void main() {
         count: 2,
         color: 0xff2563eb,
       );
+      // **字段变化必须不等（r 修复）**：原先只比 id，导致 totalDuration 变化时
+      // provider 的相等性去重与 select 优化漏掉真实更新（UI 不刷新）。
       expect(
         row ==
             StatsGroupRow(
               id: 'cat:c1',
-              label: '其他',
-              totalDuration: const Duration(hours: 5),
-              count: 99,
-              color: 0xffff0000,
+              label: '工作',
+              totalDuration: const Duration(hours: 5), // 只有时长变
+              count: 2,
+              color: 0xff2563eb,
             ),
-        isTrue,
+        isFalse,
+        reason: '同一 id 但时长变化必须判不等',
       );
+      // id 不同 → 不等。
       expect(
         row ==
             StatsGroupRow(
@@ -226,6 +231,18 @@ void main() {
               color: 0xff2563eb,
             ),
         isFalse,
+      );
+      // 全字段相同 → 相等。
+      expect(
+        row ==
+            StatsGroupRow(
+              id: 'cat:c1',
+              label: '工作',
+              totalDuration: const Duration(minutes: 30),
+              count: 2,
+              color: 0xff2563eb,
+            ),
+        isTrue,
       );
     });
   });
@@ -253,6 +270,57 @@ void main() {
       expect(sum.label, '写代码');
       expect(sum.color, 0xff0000);
       expect(sum.activityId, 'a1');
+    });
+  });
+  group('StatsSnapshot 值语义（嵌套列表 / Set 顺序无关）', () {
+    StatsBarSegment seg(int minutes) => StatsBarSegment(
+          label: 'A',
+          color: 1,
+          duration: Duration(minutes: minutes),
+        );
+    StatsSnapshot snap({
+      Duration total = const Duration(minutes: 10),
+      List<StatsBarSegment>? segs,
+      Set<String>? selected,
+      bool running = false,
+    }) =>
+        StatsSnapshot(
+          start: DateTime(2026, 12, 1),
+          end: DateTime(2026, 12, 2),
+          rows: const [],
+          barDays: [
+            StatsBarDay(
+              day: DateTime(2026, 12, 1),
+              segments: segs ?? [seg(10)],
+              total: const Duration(minutes: 10),
+            ),
+          ],
+          totalDuration: total,
+          containsRunningEntry: running,
+          selectedNodes: selected ?? const {'a'},
+        );
+
+    test('全字段相同 → 相等且 hashCode 相等', () {
+      expect(snap(), snap());
+      expect(snap().hashCode, snap().hashCode);
+    });
+
+    test('totalDuration / running / 嵌套 segments 变化 → 不等', () {
+      final base = snap();
+      expect(base == snap(total: const Duration(minutes: 11)), isFalse);
+      expect(base == snap(running: true), isFalse);
+      expect(base == snap(segs: [seg(99)]), isFalse,
+          reason: '嵌套 segments 变化必须反映为快照不等');
+    });
+
+    test('selectedNodes 顺序无关、内容不同则不等', () {
+      expect(
+        snap(selected: const {'a', 'b'}) == snap(selected: const {'b', 'a'}),
+        isTrue,
+        reason: 'Set 语义：顺序不参与比较',
+      );
+      expect(snap(selected: const {'a', 'b'}) == snap(selected: const {'a'}),
+          isFalse);
     });
   });
 }

@@ -175,8 +175,10 @@ void main() {
       expect(DarkThemeTokens.background, 0xff09090b);
       // 深色文字浅、浅色文字深（对比可读）
       expect(LightThemeTokens.text, isNot(DarkThemeTokens.text));
-      // secondary 两侧一致（accent 风格）
-      expect(LightThemeTokens.secondary, DarkThemeTokens.secondary);
+      // danger 语义令牌：深色更亮一档（与 accentText 同策略，保对比度）
+      expect(LightThemeTokens.danger, 0xffdc2626); // red-600
+      expect(DarkThemeTokens.danger, 0xffef4444); // red-500
+      expect(LightThemeTokens.danger, isNot(DarkThemeTokens.danger));
     });
 
     test('完整令牌集：关键精确值 + 深色 outlineVariant 有意更亮', () {

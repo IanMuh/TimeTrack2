@@ -9,9 +9,6 @@ abstract final class AppBreakpoints {
   /// 侧栏断点（Material 逻辑像素）：≥ 840 用左侧导航，否则底部导航。
   static const double expanded = 840;
 
-  /// 宽档：≥ 1280 多列列表、图表并排。
-  static const double wide = 1280;
-
   /// 主从（筛选栏常驻）断点：≥ 1200 筛选栏与内容并列常驻，否则折叠为弹层
   /// （`docs/UI重建方案.md` §5）。取 1200 而非 840：扣掉 280 筛选栏 + 16
   /// 间距后正文仍须放下并排图表与树表，840 下正文只剩 544 会被压扁。
@@ -54,9 +51,8 @@ abstract final class AppToastSpec {
   static const double backgroundAlpha = 0.92;
   static const double backgroundAlphaDark = 0.88;
 
-  /// 圆角与投影：比 SnackBar（elevation 4）更轻。
+  /// 圆角。
   static const double radius = 12;
-  static const double elevation = 2;
 
   /// 内容最大宽度，超出两行省略。
   ///

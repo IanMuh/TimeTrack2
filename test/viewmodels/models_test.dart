@@ -921,4 +921,35 @@ void main() {
           reason: '非字符串值也容错回退');
     });
   });
+  group('TimeEntry.copyWith 互斥组合（release 下同样抛错）', () {
+    final t0 = DateTime(2026, 8, 10, 9);
+    final t1 = DateTime(2026, 8, 10, 10);
+    TimeEntry base() => TimeEntry(
+          id: 'e1',
+          activityId: 'a1',
+          activityNameSnapshot: 'A',
+          startAt: t0,
+          note: '',
+          deviceId: 'd',
+          updatedAt: t0,
+        );
+
+    test('clear 标志与对应值同时给出 → ArgumentError（不静默丢弃）', () {
+      expect(() => base().copyWith(clearEndAt: true, endAt: t1),
+          throwsArgumentError);
+      expect(() => base().copyWith(clearUserId: true, userId: 'u2'),
+          throwsArgumentError);
+      expect(() => base().copyWith(
+          clearActivityColorSnapshot: true, activityColorSnapshot: 1),
+          throwsArgumentError);
+      expect(() => base().copyWith(clearDeletedAt: true, deletedAt: t1),
+          throwsArgumentError);
+    });
+
+    test('仅 clear 标志（无值）→ 正常清空', () {
+      final withEnd = base().copyWith(endAt: t1);
+      expect(withEnd.endAt, t1);
+      expect(withEnd.copyWith(clearEndAt: true).endAt, isNull);
+    });
+  });
 }

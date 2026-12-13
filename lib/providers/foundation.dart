@@ -94,7 +94,13 @@ class DataRevisionNotifier extends Notifier<int> {
 }
 
 /// 撤销栈服务（唯一实例；被领域 store 记录快照）。
-final undoStoreProvider = Provider<UndoStore>((ref) => UndoStore());
+final undoStoreProvider = Provider<UndoStore>((ref) {
+  final store = UndoStore();
+  // 与 clockStore/dataRevisionStore 一致：容器释放时清空历史（undo 栈持有
+  // 整个会话的恢复快照与 applier 闭包）。
+  ref.onDispose(store.dispose);
+  return store;
+});
 
 /// 撤销栈的只读状态快照（UI 只订阅这个）。
 final undoStateProvider = NotifierProvider<UndoStateNotifier, UndoState>(

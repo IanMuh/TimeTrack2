@@ -28,6 +28,9 @@ ThemeData buildTimeTrackTheme(Brightness brightness) {
       Color(dark ? DarkThemeTokens.primary : LightThemeTokens.primary);
   final accentText = Color(
       dark ? DarkThemeTokens.accentText : LightThemeTokens.accentText);
+  // 危险/错误色走令牌（本文件是主题组装，色值唯一来源在 theme_tokens）。
+  final danger =
+      Color(dark ? DarkThemeTokens.danger : LightThemeTokens.danger);
 
   final colorScheme = ColorScheme.fromSeed(
     seedColor: primary,
@@ -44,7 +47,7 @@ ThemeData buildTimeTrackTheme(Brightness brightness) {
     outlineVariant: outlineVariant,
     onSurface: text,
     onSurfaceVariant: mutedText,
-    error: const Color(0xffdc2626), // red-600 语义一致
+    error: danger,
   );
 
   final base = ThemeData(

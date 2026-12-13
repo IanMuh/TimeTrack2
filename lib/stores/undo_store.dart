@@ -12,8 +12,6 @@
 ///   的交互复杂，如实降级）。
 library;
 
-import 'dart:io' show stderr;
-
 import 'package:flutter/foundation.dart' show debugPrint;
 
 
@@ -124,6 +122,9 @@ class UndoStore {
   /// （防误清 redo）；并发 restore 直接拒绝（防同一记录重复 apply）。
   bool _executing = false;
 
+  /// dispose 在恢复执行期被调用时置位，由 _restore 的 finally 补清栈。
+  bool _disposePending = false;
+
   /// 是否可撤销 / 可重做。
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
@@ -231,6 +232,11 @@ class UndoStore {
       return result;
     } finally {
       _executing = false;
+      if (_disposePending) {
+        _disposePending = false;
+        _undoStack.clear();
+        _redoStack.clear();
+      }
     }
   }
 
@@ -252,12 +258,14 @@ class UndoStore {
       // 错误等），转 AppFailure 收敛，保持 undo()/redo() 恒以 AppResult 结束。
       // Error（TypeError/NoSuchMethodError 等编程错误）**不吞**——fail-fast
       // 外抛暴露 applier 实现缺陷（异步上下文抛 Error 同样走 zone 全局处理）。
-      // 用户文案脱敏（只带异常类型），原始异常写 stderr 供排障。
+      // 用户文案脱敏（只带异常类型），日志同样只记类型（不入原始消息）。
       final AppResult<void> result;
       try {
         result = await change.applier.validate(expected);
       } on Exception catch (e) {
-        stderr.writeln('[undo] $verb校验异常：$e');
+        // 统一 debugPrint（不引 dart:io，保持 web 可编译）；只记类型不记
+        // 原始消息（drift/Supabase 异常可能携带 SQL 参数或用户数据）。
+        debugPrint('[undo] $verb校验异常：${e.runtimeType}');
         return AppFailure('$verb被拒绝：校验异常 ${e.runtimeType}');
       }
       if (result case AppFailure<void> failure) {
@@ -270,7 +278,7 @@ class UndoStore {
       try {
         result = await change.applier.apply(target);
       } on Exception catch (e) {
-        stderr.writeln('[undo] $verb应用异常：$e');
+        debugPrint('[undo] $verb应用异常：${e.runtimeType}');
         return AppFailure('$verb失败：应用异常 ${e.runtimeType}');
       }
       if (result case AppFailure<void> failure) {
@@ -278,6 +286,27 @@ class UndoStore {
       }
     }
     return const AppSuccess(null);
+  }
+
+  /// 容器释放时清空历史（不触发 onChanged——容器已销毁，通知无意义）。
+  ///
+  /// **为何需要**：undo 栈持有整个会话的恢复快照（可能含较大实体对象与
+  /// applier 闭包），是本文件唯一没有容器级清理入口的服务。
+  void dispose() {
+    // **恢复执行期不清栈（与 clear() 一致）**：_restore 返回后还会
+    // source.removeLast()，中途清空会抛 StateError，使 undo() 从"恒返回
+    // AppResult"退化为异常结束。
+    if (_executing) {
+      // **延迟清栈**：dispose 没有"恢复结束后重试"入口，若直接跳过，本次会话
+      // 的快照与 applier 闭包会永久留在栈里（dispose 的内存释放承诺失效）。
+      // 置标记，由 _restore 的 finally 在复位 _executing 后补清。
+      _disposePending = true;
+      debugPrint('UndoStore: dispose 延迟到恢复结束后清栈');
+    } else {
+      _undoStack.clear();
+      _redoStack.clear();
+    }
+    onChanged = null;
   }
 }
 

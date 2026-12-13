@@ -37,10 +37,19 @@ class StatsGroupRow {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is StatsGroupRow && runtimeType == other.runtimeType && id == other.id;
+      other is StatsGroupRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          // **比较全部展示字段（r 修复）**：只比 id 会让 label/totalDuration
+          // 变化时被判定为"相等"——provider 的相等性去重与 select 优化会漏掉
+          // 真实的数值更新（UI 不刷新）。
+          label == other.label &&
+          totalDuration == other.totalDuration &&
+          count == other.count &&
+          color == other.color;
 
   @override
-  int get hashCode => id.hashCode;
+  int get hashCode => Object.hash(id, label, totalDuration, count, color);
 
   StatsGroupRow copyWith({
     String? id,

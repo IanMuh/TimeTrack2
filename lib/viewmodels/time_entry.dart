@@ -129,6 +129,26 @@ class TimeEntry {
     bool clearDeletedAt = false,
     bool? isAuto,
   }) {
+    // **互斥组合断言（r 修复）**：`clearX` 为 true 时会静默丢弃同时传入的
+    // 对应值（如 `clearEndAt: true, endAt: someTime` 里 endAt 被忽略），
+    // 调用方写错不会报错，容易产生非预期的字段丢失。
+    // **运行时校验（非 assert）**：release 下 assert 被剥离，`clearEndAt: true`
+    // 与 `endAt` 同时给出会静默丢弃 endAt，把本该结束的条目落成"运行中"
+    //（时长无限增长）——与本类构造器第 27-33 行"release 下仍兜底"的口径一致。
+    if (clearEndAt && endAt != null) {
+      throw ArgumentError('clearEndAt 与 endAt 互斥（clear 会丢弃 endAt）');
+    }
+    if (clearUserId && userId != null) {
+      throw ArgumentError('clearUserId 与 userId 互斥（clear 会丢弃 userId）');
+    }
+    if (clearActivityColorSnapshot && activityColorSnapshot != null) {
+      throw ArgumentError(
+        'clearActivityColorSnapshot 与 activityColorSnapshot 互斥',
+      );
+    }
+    if (clearDeletedAt && deletedAt != null) {
+      throw ArgumentError('clearDeletedAt 与 deletedAt 互斥');
+    }
     return TimeEntry(
       id: id ?? this.id,
       userId: clearUserId ? null : userId ?? this.userId,
@@ -190,7 +210,10 @@ class TimeEntry {
       activityId: readString(map['activity_id']),
       activityNameSnapshot: readString(map['activity_name']),
       activityColorSnapshot: readNullableInt(map['activity_color']),
-      startAt: startAt.toLocal(),
+      // 不再 `.toLocal()`：readDateTime 内部已在 parse 后统一 toLocal，
+      // 重复调用易让人误以为 readDateTime 返回 UTC（而 endAt/updatedAt
+      // 等兄弟字段都没有二次转换，口径不一致）。
+      startAt: startAt,
       endAt: endAt,
       note: readString(map['note']),
       deviceId: readString(map['device_id'], fallback: 'unknown'),

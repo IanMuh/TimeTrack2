@@ -537,7 +537,51 @@ void main() {
       expect(minStore.lastUndoLabel, 'b');
     });
   });
+  test('dispose 在恢复执行期调用：恢复结束后补清栈（不抛异常）', () async {
+    // 用 Completer 挂起 apply，期间 dispose，恢复完成后断言栈已被 finally 补清。
+    final gate = Completer<void>();
+    final store = UndoStore();
+    var applied = 0;
+    store.record(
+      label: 'gated',
+      changes: [
+        UndoChange(
+          before: 'before',
+          after: 'after',
+          applier: _GatedApplier(gate, onApply: () => applied += 1),
+        ),
+      ],
+    );
+    expect(store.canUndo, isTrue);
+
+    final undoFuture = store.undo();
+    // 让 undo 进入 apply 并挂起。
+    await Future<void>.delayed(Duration.zero);
+    store.dispose(); // 执行期 dispose → 延迟清栈
+    gate.complete();
+    await undoFuture;
+
+    expect(applied, 1, reason: '恢复流程正常完成');
+    expect(store.canUndo, isFalse, reason: 'dispose 的延迟清栈应在恢复结束后生效');
+    expect(store.canRedo, isFalse);
+  });
 }
 
+/// apply 由外部 Completer 控制的 applier。
+class _GatedApplier implements UndoApplier {
+  _GatedApplier(this.gate, {required this.onApply});
 
+  final Completer<void> gate;
+  final void Function() onApply;
 
+  @override
+  Future<AppResult<void>> validate(Object? expected) async =>
+      const AppSuccess(null);
+
+  @override
+  Future<AppResult<void>> apply(Object? target) async {
+    await gate.future;
+    onApply();
+    return const AppSuccess(null);
+  }
+}
