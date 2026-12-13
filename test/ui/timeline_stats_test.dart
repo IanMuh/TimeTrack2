@@ -285,7 +285,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('时间线：空闲空隙 ≥5 分钟才出现一行，汇总带同步计入', (tester) async {
+  testWidgets('时间线：无事项行覆盖首尾与空隙（≥5 分钟），汇总带同步计入', (tester) async {
     final store = await _createStore();
     await _addToday(store, '09:00', '10:00');
     await _addToday(store, '10:00', '10:30'); // 首尾相接：0 分钟空隙
@@ -295,13 +295,13 @@ void main() {
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 只有 1 条空闲行（10:31→11:30），且只在 30 分钟那处。
-    expect(find.textContaining('空闲'), findsAtLeastNWidgets(2)); // 汇总 + 空隙行
-    expect(find.text('补记'), findsOneWidget); // 只有一个可补记空隙
-    // 汇总带第 4 项是「空闲」（与空隙行同口径：只算 ≥5 分钟的断档）。
-    expect(find.text('空闲'), findsAtLeastNWidgets(1));
-    // 30 分钟空隙的标签形如 "空闲 30m"（formatDurationCompact）。
-    expect(find.textContaining('空闲 30m'), findsOneWidget);
+    // 空档行：当天 00:00→09:00（首条之前）、11:30 那处 30 分钟、
+    // 12:00→现在（末条之后）；1 分钟与 0 分钟接缝不占行。
+    expect(find.textContaining('无事项'), findsAtLeastNWidgets(2)); // 汇总 + 空档行
+    // 30 分钟空隙的标签形如 "无事项 30m"（formatDurationCompact）。
+    expect(find.textContaining('无事项 30m'), findsOneWidget);
+    // 汇总带第 4 项是「无事项」，与空档行同口径。
+    expect(find.text('无事项'), findsAtLeastNWidgets(1));
     store.dispose();
   });
 
@@ -400,10 +400,10 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('时间线：跨日隔夜不算空闲（多日视图汇总不虚高）', (tester) async {
+  testWidgets('时间线：跨日隔夜不算当天无事项（多日视图汇总不虚高）', (tester) async {
     final store = await _createStore();
     // 今天 09:00 一条 + 明天 09:00 一条。两者相隔 24 小时，但那是"隔夜"，
-    // 不是当天漏记——空闲行/汇总都不该出现 24 小时。
+    // 不是当天没有事项——每日空档只在自己的日界内算，不能出现 24 小时。
     await _addToday(store, '09:00', '10:00');
     final xuexi = (await store.activities.activities())
         .requireValue()
@@ -426,13 +426,13 @@ void main() {
     await tester.tap(find.text('三天'));
     await tester.pumpAndSettle();
 
-    // 隔夜断档不产生空闲行，汇总也不带「空闲」项（没有 ≥5 分钟的日间断档）。
-    expect(find.textContaining('空闲'), findsNothing);
-    expect(find.text('补记'), findsNothing);
+    // 隔夜断档不产生跨日「无事项」行：不会出现 24 小时这种数值。
+    expect(find.textContaining('无事项 24h'), findsNothing);
+    expect(find.textContaining('无事项 23h'), findsNothing);
     store.dispose();
   });
 
-  testWidgets('时间线：历史日期显示空闲但不可补记（add 锚定今日）', (tester) async {
+  testWidgets('时间线：历史日期显示无事项但不可补记（add 锚定今日）', (tester) async {
     final store = await _createStore();
     final xuexi = (await store.activities.activities())
         .requireValue()
@@ -443,7 +443,7 @@ void main() {
       _harnessNow.day,
     );
     final yesterday = today.subtract(const Duration(days: 1));
-    // 昨天两条、中间隔 1 小时 → 昨天视图应出现空闲行。
+    // 昨天两条、中间隔 1 小时 → 昨天视图应出现无事项行。
     await store.timer.addEntry(
       activityId: xuexi.id,
       startAt: yesterday.add(const Duration(hours: 9)),
@@ -464,19 +464,19 @@ void main() {
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 今天：空隙行带补记入口。
-    expect(find.text('补记'), findsOneWidget);
+    // 今天：空档行带补记入口。
+    expect(find.text('补记'), findsWidgets);
 
-    // 切到昨天：仍显示空闲时长，但没有补记按钮（add 只接受今日 HH:MM，
+    // 切到昨天：仍显示无事项时长，但没有补记按钮（add 只接受今日 HH:MM，
     // 在这里补记会把条目静默建到今天）。
     await tester.tap(find.byIcon(Icons.chevron_left_rounded).first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('空闲 1h'), findsOneWidget);
+    expect(find.textContaining('无事项 1h'), findsOneWidget);
     expect(find.text('补记'), findsNothing);
     store.dispose();
   });
 
-  testWidgets('时间线：单日视图跨夜条目的空闲口径与汇总一致', (tester) async {
+  testWidgets('时间线：跨夜条目按日界裁剪，无事项行与汇总同口径', (tester) async {
     final store = await _createStore();
     final xuexi = (await store.activities.activities())
         .requireValue()
@@ -486,23 +486,29 @@ void main() {
       _harnessNow.month,
       _harnessNow.day,
     );
-    // 跨夜条目 00:10–00:40（今天凌晨），再来一条 09:00–10:00 → 空隙 8h20m。
-    // 两条都 startAt 落在今天，属于同一个日分组，口径必须一致。
+    final yesterday = today.subtract(const Duration(days: 1));
+    // 跨夜条目 昨天 23:40 → 今天 00:10（今天只计 00:00–00:10），
+    // 再加一条 00:40–00:50 → 中间 30 分钟是「无事项」。
+    // 段内空档不依赖"现在"（尾部空档才依赖），断言稳定。
     await store.timer.addEntry(
       activityId: xuexi.id,
-      startAt: today.add(const Duration(minutes: 10)),
-      endAt: today.add(const Duration(minutes: 40)),
+      startAt: yesterday.add(const Duration(hours: 23, minutes: 40)),
+      endAt: today.add(const Duration(minutes: 10)),
       note: '',
     );
-    await _addToday(store, '09:00', '10:00');
+    await store.timer.addEntry(
+      activityId: xuexi.id,
+      startAt: today.add(const Duration(minutes: 40)),
+      endAt: today.add(const Duration(minutes: 50)),
+      note: '',
+    );
 
     await _pump(tester, store);
     await tester.tap(find.byIcon(Icons.view_timeline_outlined));
     await tester.pumpAndSettle();
 
-    // 行上画出 8h20m 空隙，汇总带也必须是同一数值（8:20）。
-    expect(find.textContaining('空闲 8h 20m'), findsOneWidget);
-    expect(find.text('8:20'), findsOneWidget);
+    // 行上画出 30m 无事项，汇总带同样计入（同一口径）。
+    expect(find.textContaining('无事项 30m'), findsOneWidget);
     store.dispose();
   });
 

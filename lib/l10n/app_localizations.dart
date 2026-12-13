@@ -2096,6 +2096,18 @@ abstract class AppLocalizations {
   /// **'分类与事项'**
   String get todaySelectionTitle;
 
+  /// No description provided for @todayUncovered.
+  ///
+  /// In zh, this message translates to:
+  /// **'无事项'**
+  String get todayUncovered;
+
+  /// No description provided for @todayOnlyRecorded.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅显示有记录的'**
+  String get todayOnlyRecorded;
+
   /// No description provided for @todayRemove.
   ///
   /// In zh, this message translates to:
@@ -2516,17 +2528,17 @@ abstract class AppLocalizations {
   /// **'{n} 条记录'**
   String tlEntriesCount(Object n);
 
-  /// No description provided for @tlIdleSummary.
+  /// No description provided for @tlUncoveredSummary.
   ///
   /// In zh, this message translates to:
-  /// **'空闲'**
-  String get tlIdleSummary;
+  /// **'无事项'**
+  String get tlUncoveredSummary;
 
-  /// No description provided for @tlIdleGap.
+  /// No description provided for @tlUncoveredGap.
   ///
   /// In zh, this message translates to:
-  /// **'空闲 {duration}'**
-  String tlIdleGap(String duration);
+  /// **'无事项 {duration}'**
+  String tlUncoveredGap(String duration);
 
   /// No description provided for @tlIdleFill.
   ///
@@ -2797,6 +2809,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'排除自动条目'**
   String get stExcludeAuto;
+
+  /// No description provided for @stHideUncovered.
+  ///
+  /// In zh, this message translates to:
+  /// **'图表隐藏无事项'**
+  String get stHideUncovered;
 
   /// No description provided for @stExcludeAutoHint.
   ///

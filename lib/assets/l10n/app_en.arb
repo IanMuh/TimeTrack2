@@ -352,6 +352,8 @@
   "todayActivityCount": "Activities",
   "todayShareChart": "Time share",
   "todaySelectionTitle": "Categories & activities",
+  "todayUncovered": "Uncovered",
+  "todayOnlyRecorded": "Recorded only",
   "todayRemove": "Remove",
   "todayTotalDuration": "Total time",
   "todayRestDuration": "Rest",
@@ -433,9 +435,9 @@
   "tlNow": "Now",
   "tlLogsEmpty": "No action logs yet",
   "tlEntriesCount": "{n} entries",
-  "tlIdleSummary": "Idle",
-  "tlIdleGap": "Idle {duration}",
-  "@tlIdleGap": {
+  "tlUncoveredSummary": "Uncovered",
+  "tlUncoveredGap": "{duration} uncovered",
+  "@tlUncoveredGap": {
     "placeholders": {
       "duration": {
         "type": "String"
@@ -494,6 +496,7 @@
   "stDailyDetail": "Daily detail",
   "stLegendOther": "Other",
   "stExcludeAuto": "Exclude auto entries",
+  "stHideUncovered": "Hide uncovered in charts",
   "stExcludeAutoHint": "Background auto entries are excluded from stats — details, charts and aggregate rows share the same filter",
   "stAiButton": "AI summary",
   "stAiPhase2": "Phase 2",

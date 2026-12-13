@@ -17,6 +17,13 @@ const String selectionCategoryPrefix = 'cat:';
 /// 事项叶节点键前缀。
 const String selectionActivityPrefix = 'act:';
 
+/// 「无事项」根节点键（未被任何条目覆盖的时段）。
+///
+/// 与 [selectionUnassignedKey]（有记录但未分配分类）是**两个不同概念**：
+/// 这里是"完全没有记录的时间"，在饼图/柱图里作为一整块参与占比，用户可在
+/// 图表上单独隐藏它。
+const String selectionUncoveredKey = 'uncovered';
+
 /// 分类根节点键。
 String selectionCategoryKey(String categoryId) => '$selectionCategoryPrefix$categoryId';
 

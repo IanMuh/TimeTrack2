@@ -1052,6 +1052,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todaySelectionTitle => '分类与事项';
 
   @override
+  String get todayUncovered => '无事项';
+
+  @override
+  String get todayOnlyRecorded => '仅显示有记录的';
+
+  @override
   String get todayRemove => '移除';
 
   @override
@@ -1271,11 +1277,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get tlIdleSummary => '空闲';
+  String get tlUncoveredSummary => '无事项';
 
   @override
-  String tlIdleGap(String duration) {
-    return '空闲 $duration';
+  String tlUncoveredGap(String duration) {
+    return '无事项 $duration';
   }
 
   @override
@@ -1414,6 +1420,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stExcludeAuto => '排除自动条目';
+
+  @override
+  String get stHideUncovered => '图表隐藏无事项';
 
   @override
   String get stExcludeAutoHint => '后台自动记录的条目不参与统计（明细、图表与聚合行同口径生效）';

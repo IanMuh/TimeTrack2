@@ -14,6 +14,7 @@ library;
 
 import '../../constants/app_constants.dart';
 import '../../utils/result.dart';
+import '../../utils/uncovered_time.dart';
 import '../../viewmodels/activity.dart';
 import '../../viewmodels/activity_category.dart';
 import '../../viewmodels/selection_tree.dart';
@@ -30,6 +31,9 @@ const String unassignedCategoryLabel = '未分类';
 /// 活动名缺失兜底（展示层经 ARB 覆写；此处为纯类型兜底）。
 const String unknownActivityLabelFallback = '未知事项';
 
+/// 「无事项」根节点兜底文案（展示层经 ARB 覆写）。
+const String uncoveredCategoryLabel = '无事项';
+
 /// 统计聚合仓储。
 class StatsRepository {
   StatsRepository({
@@ -45,19 +49,34 @@ class StatsRepository {
   /// 加载 [start, end) 范围内的统计切片（未删条目经 SQL 过滤）。
   ///
   /// [effectiveNow]：运行中条目（endAt == null）的裁剪终点，默认取当前时刻。
-  /// 返回记录含 [hasRunningEntry]：**纳入结果**的条目中是否存在运行中条目。
+  /// 返回记录含：
+  /// - `slices`：纳入统计的条目切片；
+  /// - `hasRunningEntry`：**纳入结果**的条目中是否存在运行中条目；
+  /// - `uncovered`：范围内**没有任何条目覆盖**的时长（含首尾空白，已裁到
+  ///   `min(end, now)`——未来时间不算"没有事项"）。
   ///
   /// [includeAuto] = true 时自动记录条目计入统计。选中集过滤由
   /// [selectSlices] / [aggregate] 负责，查询层不做分类过滤。
-  Future<AppResult<({List<StatsEntrySlice> slices, bool hasRunningEntry})>>
-      slicesForRange({
+  Future<
+    AppResult<
+      ({
+        List<StatsEntrySlice> slices,
+        bool hasRunningEntry,
+        Duration uncovered,
+      })
+    >
+  >
+  slicesForRange({
     required DateTime start,
     required DateTime end,
     DateTime? effectiveNow,
     bool includeAuto = false,
   }) async {
     if (!start.isBefore(end)) {
-      return const AppSuccess((slices: [], hasRunningEntry: false));
+      return const AppSuccess(
+        (slices: <StatsEntrySlice>[], hasRunningEntry: false,
+            uncovered: Duration.zero),
+      );
     }
     final now = effectiveNow ?? DateTime.now();
     final List<TimeEntry> rangeEntries;
@@ -66,8 +85,20 @@ class StatsRepository {
     } catch (e) {
       return AppFailure('加载统计条目失败：$e');
     }
+    // 「无事项」按**全部条目**判定（含被 includeAuto 排除的自动记录）：
+    // 有记录但被过滤掉不是"没有事项"，否则合计会凭空少一段。
+    final uncovered = uncoveredDuration(
+      [for (final e in rangeEntries) (e.startAt, e.endAt ?? now)],
+      windowStart: start,
+      windowEnd: end,
+      effectiveEnd: now,
+    );
     if (rangeEntries.isEmpty) {
-      return const AppSuccess((slices: [], hasRunningEntry: false));
+      return AppSuccess((
+        slices: <StatsEntrySlice>[],
+        hasRunningEntry: false,
+        uncovered: uncovered,
+      ));
     }
     final activityResult = await activities.activities();
     if (activityResult case AppFailure<List<Activity>> failure) {
@@ -145,7 +176,11 @@ class StatsRepository {
         ),
       );
     }
-    return AppSuccess((slices: slices, hasRunningEntry: hasRunningEntry));
+    return AppSuccess((
+      slices: slices,
+      hasRunningEntry: hasRunningEntry,
+      uncovered: uncovered,
+    ));
   }
 
   /// 当前未删分类的 id → 模型 映射（建选择树解析分类名/色用）。
@@ -162,16 +197,54 @@ class StatsRepository {
   /// 归并口径：每个切片按**根分类**（祖先链首元素）挂到根节点，同时按活动
   /// 挂到该根的直属事项；无主分类归入 [selectionUnassignedKey]。
   /// [unassignedLabel] 由调用方从 ARB 注入（纯函数不读本地化）。
+  ///
+  /// [includeEmpty] = true 时（今日页）树里**列出库里全部分类与事项**，范围
+  /// 内没有记录的显示 0——用户可以先看到全部结构再筛选；false 时（统计页）
+  /// 只列范围内有记录的节点，树上时长即"这段时间用在哪"。
+  /// [activities] / [categories] / [primaryCategoryByActivity] 仅在
+  /// [includeEmpty] 时用于补齐无记录节点（由调用方从库加载）。
   List<SelectionNode> buildSelectionTree(
     List<StatsEntrySlice> slices, {
     Map<String, ActivityCategory> categoryById = const {},
     String unassignedLabel = unassignedCategoryLabel,
     String unknownActivityLabel = unknownActivityLabelFallback,
+    bool includeEmpty = false,
+    List<ActivityCategory> categories = const [],
+    List<Activity> activities = const [],
+    Map<String, String?> primaryCategoryByActivity = const {},
+    Duration uncovered = Duration.zero,
+    String uncoveredLabel = uncoveredCategoryLabel,
   }) {
     // 根键 → (根元信息, 事项键 → 节点)
     final rootMeta = <String, ({String label, int? color})>{};
     final rootTotals = <String, Duration>{};
     final activitiesByRoot = <String, Map<String, SelectionNode>>{};
+
+    // 分类 id → 根分类 id（祖先链首元素；自身是根时为自己）。
+    String rootOfCategory(String categoryId) {
+      final chain = categoryById[categoryId];
+      if (chain == null) return categoryId;
+      // 沿 parentId 上溯到根（categoryById 只含未删分类）。
+      var current = categoryId;
+      final visited = <String>{};
+      while (visited.add(current)) {
+        final parent = categoryById[current]?.parentId;
+        if (parent == null || !categoryById.containsKey(parent)) break;
+        current = parent;
+      }
+      return current;
+    }
+
+    void ensureRoot(String rootId) {
+      final rootKey = selectionCategoryKey(rootId);
+      if (rootMeta.containsKey(rootKey)) return;
+      final category = categoryById[rootId];
+      rootMeta[rootKey] = (
+        label: category?.name ?? unknownActivityLabel,
+        color: category?.color ?? AppConstants.defaultActivityColor,
+      );
+      rootTotals.putIfAbsent(rootKey, () => Duration.zero);
+    }
 
     for (final slice in slices) {
       if (slice.duration <= Duration.zero) continue;
@@ -203,9 +276,35 @@ class StatsRepository {
       rootTotals[rootKey] = (rootTotals[rootKey] ?? Duration.zero) + slice.duration;
     }
 
+    if (includeEmpty) {
+      // 补齐全部分类（含无记录的）：先把每个分类挂到其根，再挂活动。
+      for (final category in categories) {
+        ensureRoot(rootOfCategory(category.id));
+      }
+      for (final activity in activities) {
+        if (activity.isUnassigned) continue; // 未分配作为独立根单列
+        final primary = primaryCategoryByActivity[activity.id];
+        if (primary == null || !categoryById.containsKey(primary)) continue;
+        final rootKey = selectionCategoryKey(rootOfCategory(primary));
+        ensureRoot(rootOfCategory(primary));
+        final inner = activitiesByRoot.putIfAbsent(rootKey, () => {});
+        final actKey = selectionActivityKey(activity.id);
+        inner[actKey] = SelectionNode(
+          key: actKey,
+          label: activity.name,
+          color: activity.color,
+          // 无记录的事项目时长 0（时长降序排序自然置底）。
+          duration: inner[actKey]?.duration ?? Duration.zero,
+          activityId: activity.id,
+        );
+      }
+    }
+
     final nodes = <SelectionNode>[];
     for (final entry in rootMeta.entries) {
-      final children = activitiesByRoot[entry.key]!.values.toList()
+      final children = (activitiesByRoot[entry.key] ?? <String, SelectionNode>{})
+          .values
+          .toList()
         ..sort((a, b) {
           final byDuration = b.duration.compareTo(a.duration);
           // 等时长用 key 兜底：Map 迭代序不应成为可见顺序。
@@ -221,11 +320,25 @@ class StatsRepository {
         ),
       );
     }
+    // 「无事项」根节点：没有任何条目覆盖的时段（含当天窗口首尾空白）。
+    // 与「未分配」不同——后者有记录但没挂分类；这里根本没有记录。
+    if (uncovered > Duration.zero) {
+      nodes.add(
+        SelectionNode(
+          key: selectionUncoveredKey,
+          label: uncoveredLabel,
+          color: AppConstants.uncoveredTimeColor,
+          duration: uncovered,
+        ),
+      );
+    }
     // 根按时长降序；未分配固定置底（自反性：同一节点比较返回 0）。
     nodes.sort((a, b) {
-      final aUnassigned = a.key == selectionUnassignedKey;
-      final bUnassigned = b.key == selectionUnassignedKey;
-      if (aUnassigned != bUnassigned) return aUnassigned ? 1 : -1;
+      final aTail =
+          a.key == selectionUnassignedKey || a.key == selectionUncoveredKey;
+      final bTail =
+          b.key == selectionUnassignedKey || b.key == selectionUncoveredKey;
+      if (aTail != bTail) return aTail ? 1 : -1;
       final byDuration = b.duration.compareTo(a.duration);
       return byDuration != 0 ? byDuration : a.key.compareTo(b.key);
     });
@@ -247,6 +360,8 @@ class StatsRepository {
     Map<String, ActivityCategory> categoryById = const {},
     String unassignedLabel = unassignedCategoryLabel,
     String unknownActivityLabel = unknownActivityLabelFallback,
+    Duration uncovered = Duration.zero,
+    String uncoveredLabel = uncoveredCategoryLabel,
   }) {
     final totals = <String, Duration>{};
     final counts = <String, int>{};
@@ -283,6 +398,15 @@ class StatsRepository {
       );
     }
 
+    // 「无事项」单独成组（选中时）：它没有对应条目，count 恒为 0。
+    if (uncovered > Duration.zero &&
+        selectedNodes.contains(selectionUncoveredKey)) {
+      totals[selectionUncoveredKey] = uncovered;
+      counts[selectionUncoveredKey] = 0;
+      labels[selectionUncoveredKey] = uncoveredLabel;
+      colors[selectionUncoveredKey] = AppConstants.uncoveredTimeColor;
+    }
+
     final rows = [
       for (final entry in totals.entries)
         StatsGroupRow(
@@ -317,10 +441,15 @@ class StatsRepository {
     List<StatsEntrySlice> slices, {
     DateTime? rangeStart,
     DateTime? rangeEnd,
+    DateTime? effectiveEnd,
     int topActivities = 8,
     String othersLabel = '其他',
     String unknownActivityLabel = unknownActivityLabelFallback,
     int othersColor = 0xffa1a1aa,
+    /// 是否把每天未被条目覆盖的时段补成「无事项」段（图表可另设开关隐藏）。
+    bool includeUncovered = false,
+    String uncoveredLabel = uncoveredCategoryLabel,
+    int uncoveredColor = AppConstants.uncoveredTimeColor,
   }) {
     // 全范围每活动累计（决定 top N）与元信息。
     final activityTotals = <String, Duration>{};
@@ -343,8 +472,11 @@ class StatsRepository {
       });
     final topIds = ranked.take(topActivities).toSet();
 
-    // 日 → 活动 id → 时长
+    // 日 → 活动 id → 时长；同时保留每条的**实际区间**，供「无事项」按
+    // 真实覆盖情况求差（用"记录总时长"求差会把未来时段的记录误算成
+    // 已覆盖——例如今天 00:30 时，一条 09:00 的记录不该顶掉凌晨的空档）。
     final byDay = <DateTime, Map<String, Duration>>{};
+    final intervalsByDay = <DateTime, List<(DateTime, DateTime)>>{};
     for (final slice in slices) {
       if (slice.duration <= Duration.zero) continue;
       final end = slice.startAt.add(slice.duration);
@@ -360,6 +492,7 @@ class StatsRepository {
           final inner = byDay.putIfAbsent(day, () => {});
           inner[slice.activityId] =
               (inner[slice.activityId] ?? Duration.zero) + span;
+          intervalsByDay.putIfAbsent(day, () => []).add((cursor, segmentEnd));
         }
         cursor = segmentEnd;
       }
@@ -393,6 +526,7 @@ class StatsRepository {
     }
 
     final days = dayKeys.toList()..sort();
+    final cut = effectiveEnd ?? rangeEnd;
     return [
       for (final day in days) _barDayOf(
         day,
@@ -403,6 +537,11 @@ class StatsRepository {
         othersLabel: othersLabel,
         unknownActivityLabel: unknownActivityLabel,
         othersColor: othersColor,
+        includeUncovered: includeUncovered,
+        uncoveredLabel: uncoveredLabel,
+        uncoveredColor: uncoveredColor,
+        effectiveEnd: cut,
+        intervals: intervalsByDay[day] ?? const [],
       ),
     ];
   }
@@ -416,6 +555,11 @@ class StatsRepository {
     required String othersLabel,
     required String unknownActivityLabel,
     required int othersColor,
+    required bool includeUncovered,
+    required String uncoveredLabel,
+    required int uncoveredColor,
+    DateTime? effectiveEnd,
+    List<(DateTime, DateTime)> intervals = const [],
   }) {
     final segments = <StatsBarSegment>[];
     var others = Duration.zero;
@@ -447,6 +591,34 @@ class StatsRepository {
           isOthers: true,
         ),
       );
+    }
+    // 「无事项」段置底：这一天已过去的部分里没有被条目覆盖的时长。
+    // 用**实际区间**求差（不是"24h − 记录总时长"）——否则未来时段里那条
+    // 09:00 的记录会把凌晨的空档误顶掉。
+    if (includeUncovered) {
+      final dayStart = DateTime(day.year, day.month, day.day);
+      final dayEnd = DateTime(day.year, day.month, day.day + 1);
+      final clipEnd = effectiveEnd != null && effectiveEnd.isBefore(dayEnd)
+          ? effectiveEnd
+          : dayEnd;
+      if (clipEnd.isAfter(dayStart)) {
+        final uncovered = uncoveredDuration(
+          intervals,
+          windowStart: dayStart,
+          windowEnd: dayEnd,
+          effectiveEnd: clipEnd,
+        );
+        if (uncovered > Duration.zero) {
+          segments.add(
+            StatsBarSegment(
+              label: uncoveredLabel,
+              color: uncoveredColor,
+              duration: uncovered,
+              isUncovered: true,
+            ),
+          );
+        }
+      }
     }
     return StatsBarDay(
       day: day,

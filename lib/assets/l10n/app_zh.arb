@@ -352,6 +352,8 @@
   "todayActivityCount": "活动数",
   "todayShareChart": "时间占比",
   "todaySelectionTitle": "分类与事项",
+  "todayUncovered": "无事项",
+  "todayOnlyRecorded": "仅显示有记录的",
   "todayRemove": "移除",
   "todayTotalDuration": "总时长",
   "todayRestDuration": "休息时长",
@@ -433,9 +435,9 @@
   "tlNow": "现在",
   "tlLogsEmpty": "暂无操作日志",
   "tlEntriesCount": "{n} 条记录",
-  "tlIdleSummary": "空闲",
-  "tlIdleGap": "空闲 {duration}",
-  "@tlIdleGap": {
+  "tlUncoveredSummary": "无事项",
+  "tlUncoveredGap": "无事项 {duration}",
+  "@tlUncoveredGap": {
     "placeholders": {
       "duration": {
         "type": "String"
@@ -494,6 +496,7 @@
   "stDailyDetail": "每日明细",
   "stLegendOther": "其他",
   "stExcludeAuto": "排除自动条目",
+  "stHideUncovered": "图表隐藏无事项",
   "stExcludeAutoHint": "后台自动记录的条目不参与统计（明细、图表与聚合行同口径生效）",
   "stAiButton": "AI 总结",
   "stAiPhase2": "二期",

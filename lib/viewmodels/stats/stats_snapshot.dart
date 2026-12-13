@@ -29,6 +29,7 @@ class StatsBarSegment {
     required this.color,
     required this.duration,
     this.isOthers = false,
+    this.isUncovered = false,
   });
 
   final String label;
@@ -41,6 +42,11 @@ class StatsBarSegment {
   /// 真的可能有一个叫「其他」的事项。
   final bool isOthers;
 
+  /// true = 「无事项」段（这段时长没有任何条目覆盖）。
+  ///
+  /// 与 [isOthers] 一样按标记而非文案判定——它可以在图表上单独隐藏。
+  final bool isUncovered;
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -48,10 +54,12 @@ class StatsBarSegment {
           label == other.label &&
           color == other.color &&
           duration == other.duration &&
-          isOthers == other.isOthers;
+          isOthers == other.isOthers &&
+          isUncovered == other.isUncovered;
 
   @override
-  int get hashCode => Object.hash(label, color, duration, isOthers);
+  int get hashCode =>
+      Object.hash(label, color, duration, isOthers, isUncovered);
 }
 
 /// 堆叠柱图单日数据：当天各事项时长（已按贡献降序、超出 top N 合并为「其他」）。
@@ -90,6 +98,7 @@ class StatsSnapshot {
     required this.containsRunningEntry,
     required this.selectedNodes,
     this.includeAuto = false,
+    this.uncoveredDuration = Duration.zero,
   });
 
   final DateTime start;
@@ -103,6 +112,13 @@ class StatsSnapshot {
 
   /// 范围内全部条目裁剪后的总时长。
   final Duration totalDuration;
+
+  /// 范围内**没有任何条目覆盖**的时长（含范围首尾空白，已按未到来的
+  /// 时间裁剪）。它与 [totalDuration] 互补：两者之和 = 已过去的时间窗口。
+  ///
+  /// 树/饼图/柱图把这段作为「无事项」一块参与占比；**页头总计仍是
+  /// [totalDuration]**（用户要的是"记录了多久"，不是"范围有多长"）。
+  final Duration uncoveredDuration;
 
   /// 计算时范围内是否存在运行中条目（endAt == null）——存在时该快照
   /// 时间敏感（随时钟增长），调用方须传 effectiveNow 重算。
@@ -124,6 +140,7 @@ class StatsSnapshot {
           start == other.start &&
           end == other.end &&
           totalDuration == other.totalDuration &&
+          uncoveredDuration == other.uncoveredDuration &&
           containsRunningEntry == other.containsRunningEntry &&
           includeAuto == other.includeAuto &&
           _listEquals(rows, other.rows) &&
@@ -135,6 +152,7 @@ class StatsSnapshot {
         start,
         end,
         totalDuration,
+        uncoveredDuration,
         containsRunningEntry,
         includeAuto,
         Object.hashAll(rows),

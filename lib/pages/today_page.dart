@@ -8,6 +8,7 @@ import '../components/selection_tree.dart';
 import '../components/share_pie_chart.dart';
 import '../components/state_views.dart';
 import '../components/tnum_text.dart';
+import '../constants/app_constants.dart';
 import '../constants/layout.dart';
 import '../constants/theme_tokens.dart' show ActivityPalette;
 import '../l10n/app_localizations.dart';
@@ -19,6 +20,7 @@ import '../stores/settings_store.dart';
 import '../utils/day_metrics.dart';
 import '../utils/result.dart';
 import '../utils/time_format.dart';
+import '../utils/uncovered_time.dart';
 import '../viewmodels/activity_category.dart';
 import '../viewmodels/profile_settings.dart';
 import '../viewmodels/selection_tree.dart';
@@ -62,6 +64,16 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   /// 收起过的根分类。树是每次 build 从数据重建的，用「不在集合 = 展开」
   /// 表达默认展开，避免依赖初始化时的快照。
   final Set<String> _collapsed = {};
+
+  /// 树是否只显示当日有记录的节点（默认 false = 列出全部分类与事项）。
+  ///
+  /// 默认列全部让用户先看到结构再筛选；切到「仅有记录」后树回到只看当天
+  /// 用到的节点。选中集不随开关变化——隐藏的节点仍保留在 [_selection] 里，
+  /// 切回来时勾选状态还在。
+  bool _onlyRecorded = false;
+
+  /// 饼图是否隐藏「无事项」片（图表级开关；树上的该节点仍保留）。
+  bool _hideUncoveredInChart = false;
 
   DateTime get _today => ref.watch(currentDayProvider);
   DateTime get _day => _selectedDay ?? _today;
@@ -115,10 +127,15 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     return null;
   }
 
+  /// 分类 → 其根分类 id。
+  ///
+  /// **自身是根时返回自身**（[CategoryStore.ancestorChains] 对根分类是空链，
+  /// 早先返回 null 会把"直接挂在根分类下的事项"误归到「未分配」——
+  /// 树改成列出全部分类后该错误会让有记录的根分类显示为空、记录落到未分配）。
   String? _rootById(String? primary) {
     if (primary == null) return null;
     final chain = _categories.ancestorChains[primary] ?? const [];
-    return chain.isEmpty ? null : chain.first;
+    return chain.isEmpty ? primary : chain.first;
   }
 
   /// 一条记录归属的根节点键（无分类 → 未分配节点）。
@@ -129,7 +146,11 @@ class _TodayPageState extends ConsumerState<TodayPage> {
         : selectionCategoryKey(root);
   }
 
-  /// 当日分类树（只含有记录的节点）：根分类 → 当日活动。
+  /// 当日分类树：根分类 → 当日活动。
+  ///
+  /// 默认列出**库里全部分类与事项**（无记录的显示 0）；[_onlyRecorded] 为真
+  /// 时只保留当日有记录的节点。末尾恒挂「无事项」节点（当天未被条目覆盖的
+  /// 时段），它不是一个真实分类，只用于让饼图分母包含完整时间。
   List<SelectionNode> _buildTree(List<TimeEntry> entries, DateTime now) {
     final roots = <String, Map<String, SelectionNode>>{};
     final rootTotals = <String, Duration>{};
@@ -138,8 +159,11 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     for (final e in entries) {
       final d = _entryClamp(e, _day, now);
       final key = _rootKeyOf(e);
+      // 统一用**节点键**（`act:<id>`）做 map 键：补齐循环也用这个键，
+      // 用原始 activityId 会导致同一事项出现两行（有记录的一行 + 0 时长一行）。
+      final actKey = selectionActivityKey(e.activityId);
       final node = SelectionNode(
-        key: selectionActivityKey(e.activityId),
+        key: actKey,
         label: e.activityNameSnapshot,
         color: e.activityColorSnapshot,
         duration: d,
@@ -147,19 +171,53 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       );
       if (key == selectionUnassignedKey) {
         unassignedTotal += d;
-        final cur = unassignedActivities[e.activityId];
-        unassignedActivities[e.activityId] = cur == null ? node : cur.plus(d);
+        final cur = unassignedActivities[actKey];
+        unassignedActivities[actKey] = cur == null ? node : cur.plus(d);
         continue;
       }
       final inner = roots.putIfAbsent(key, () => {});
-      final cur = inner[e.activityId];
-      inner[e.activityId] = cur == null ? node : cur.plus(d);
+      final cur = inner[actKey];
+      inner[actKey] = cur == null ? node : cur.plus(d);
       rootTotals[key] = (rootTotals[key] ?? Duration.zero) + d;
     }
+
+    if (!_onlyRecorded) {
+      // 补齐全部分类（无记录的根也列出，时长 0）。
+      for (final category in _categories.all) {
+        final rootId = _rootIdOfCategory(category.id);
+        final key = selectionCategoryKey(rootId);
+        roots.putIfAbsent(key, () => {});
+        rootTotals.putIfAbsent(key, () => Duration.zero);
+      }
+      // 补齐全部事项：按主分类挂到对应根（无主分类的略过，避免误导性地
+      // 塞进"未分配"——未分配是"当天的事实记录"，不是活动归属）。
+      for (final activity in ref.read(activitiesProvider).value ?? const []) {
+        if (activity.isUnassigned) continue;
+        final primary = _primaryOf(activity.id);
+        if (primary == null) continue;
+        final key = selectionCategoryKey(_rootIdOfCategory(primary));
+        final inner = roots.putIfAbsent(key, () => {});
+        inner.putIfAbsent(
+          selectionActivityKey(activity.id),
+          () => SelectionNode(
+            key: selectionActivityKey(activity.id),
+            label: activity.name,
+            color: activity.color,
+            duration: Duration.zero,
+            activityId: activity.id,
+          ),
+        );
+        rootTotals.putIfAbsent(key, () => Duration.zero);
+      }
+    }
+
     final out = <SelectionNode>[];
     for (final entry in roots.entries) {
       final children = entry.value.values.toList()
-        ..sort((a, b) => b.duration.compareTo(a.duration));
+        ..sort((a, b) {
+          final byDuration = b.duration.compareTo(a.duration);
+          return byDuration != 0 ? byDuration : a.key.compareTo(b.key);
+        });
       final id = selectionCategoryIdOf(entry.key) ?? entry.key;
       out.add(
         SelectionNode(
@@ -171,7 +229,10 @@ class _TodayPageState extends ConsumerState<TodayPage> {
         ),
       );
     }
-    out.sort((a, b) => b.duration.compareTo(a.duration));
+    out.sort((a, b) {
+      final byDuration = b.duration.compareTo(a.duration);
+      return byDuration != 0 ? byDuration : a.key.compareTo(b.key);
+    });
     // 未分配置底（与旧分组列表一致）。
     if (unassignedActivities.isNotEmpty) {
       final children = unassignedActivities.values.toList()
@@ -186,7 +247,40 @@ class _TodayPageState extends ConsumerState<TodayPage> {
         ),
       );
     }
+    // 「无事项」：当天已过去部分里没有被任何条目覆盖的时长（含首尾空白）。
+    final uncovered = _uncoveredOfDay(entries, now);
+    if (uncovered > Duration.zero) {
+      out.add(
+        SelectionNode(
+          key: selectionUncoveredKey,
+          label: l10n.todayUncovered,
+          color: AppConstants.uncoveredTimeColor,
+          duration: uncovered,
+        ),
+      );
+    }
     return out;
+  }
+
+  /// 某分类的根分类 id（沿 parentId 上溯；自身是根时返回自己）。
+  String _rootIdOfCategory(String categoryId) {
+    final chain = _categories.ancestorChains[categoryId] ?? const [];
+    return chain.isEmpty ? categoryId : chain.first;
+  }
+
+  /// 当天未被条目覆盖的时长（裁到"今天 = now、过去 = 整天、未来 = 0"）。
+  Duration _uncoveredOfDay(List<TimeEntry> entries, DateTime now) {
+    final dayStart = DateTime(_day.year, _day.month, _day.day);
+    final dayEnd = DateTime(_day.year, _day.month, _day.day + 1);
+    final effectiveEnd = now.isBefore(dayStart)
+        ? dayStart
+        : (now.isBefore(dayEnd) ? now : dayEnd);
+    return uncoveredDuration(
+      [for (final e in entries) (e.startAt, e.endAt ?? now)],
+      windowStart: dayStart,
+      windowEnd: dayEnd,
+      effectiveEnd: effectiveEnd,
+    );
   }
 
   /// 默认全选 = 全部根节点键。
@@ -199,6 +293,9 @@ class _TodayPageState extends ConsumerState<TodayPage> {
   /// [dayStart] 显式传入而非取 `_day`：前日对比要用前一日的日边界裁剪，
   /// 否则跨零点条目会按今日零点算出错误时长（只影响活动数时的误差虽小，
   /// 但口径必须与"当日"同源）。
+  ///
+  /// 「无事项」节点被选中时补一片：当天已过去部分里未被条目覆盖的时长。
+  /// 它让饼图分母 = 完整已过去时间，与树上该节点的时长严格同源。
   _SliceResult _slice(
     List<TimeEntry> entries,
     DateTime now,
@@ -239,21 +336,40 @@ class _TodayPageState extends ConsumerState<TodayPage> {
             : _categories.categoryById[selectionCategoryIdOf(key)]?.color;
       }
     }
+    // 「无事项」片：只有选中该节点时计入（默认全选包含它）。
+    if (selection.contains(selectionUncoveredKey)) {
+      final uncovered = _uncoveredOfDay(entries, now);
+      if (uncovered > Duration.zero) {
+        sums[selectionUncoveredKey] = uncovered;
+        labels[selectionUncoveredKey] = l10n.todayUncovered;
+        colors[selectionUncoveredKey] = AppConstants.uncoveredTimeColor;
+      }
+    }
     final sorted = sums.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final top = sorted.take(8).toList();
-    var others = Duration.zero;
-    for (final e in sorted.skip(8)) {
-      others += e.value;
+    List<(String, Color, Duration)> build({required bool withUncovered}) {
+      final filtered = withUncovered
+          ? sorted
+          : [
+              for (final e in sorted)
+                if (e.key != selectionUncoveredKey) e,
+            ];
+      final top = filtered.take(8).toList();
+      var others = Duration.zero;
+      for (final e in filtered.skip(8)) {
+        others += e.value;
+      }
+      return [
+        for (final e in top)
+          (labels[e.key] ?? '', Color(colors[e.key] ?? 0xffa1a1aa), e.value),
+        if (others > Duration.zero)
+          (l10n.stLegendOther, const Color(0xffa1a1aa), others),
+      ];
     }
-    final slices = <(String, Color, Duration)>[
-      for (final e in top)
-        (labels[e.key] ?? '', Color(colors[e.key] ?? 0xffa1a1aa), e.value),
-      if (others > Duration.zero)
-        (l10n.stLegendOther, const Color(0xffa1a1aa), others),
-    ];
+
     return _SliceResult(
-      slices: slices,
+      slices: build(withUncovered: true),
+      slicesWithoutUncovered: build(withUncovered: false),
       activityCount: activities.length,
       durations: sums,
     );
@@ -465,6 +581,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       selection: selection,
       collapsed: _collapsed,
       slices: result.slices,
+      slicesWithoutUncovered: result.slicesWithoutUncovered,
       onToggle: (key) => _toggle(tree, key),
       onToggleExpand: (key) => setState(() {
         _collapsed.contains(key)
@@ -473,6 +590,11 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       }),
       onAll: () => _selectAll(tree),
       onNone: _clearSelection,
+      onlyRecorded: _onlyRecorded,
+      onOnlyRecordedChanged: (v) => setState(() => _onlyRecorded = v),
+      hideUncoveredInChart: _hideUncoveredInChart,
+      onHideUncoveredChanged: (v) =>
+          setState(() => _hideUncoveredInChart = v),
     );
     final preview = _TimelinePreview(
       l10n: l10n,
@@ -568,11 +690,16 @@ class _TodayPageState extends ConsumerState<TodayPage> {
 class _SliceResult {
   const _SliceResult({
     required this.slices,
+    required this.slicesWithoutUncovered,
     required this.activityCount,
     required this.durations,
   });
 
   final List<(String, Color, Duration)> slices;
+
+  /// 同上但剔除「无事项」节点（饼图开关用；百分比重算，不改变其他片）。
+  final List<(String, Color, Duration)> slicesWithoutUncovered;
+
   final int activityCount;
 
   /// 节点键 → 该节点**自身**切片时长（子活动被单独选中时已扣除）。
@@ -1013,10 +1140,15 @@ class _SliceArea extends StatelessWidget {
     required this.selection,
     required this.collapsed,
     required this.slices,
+    required this.slicesWithoutUncovered,
     required this.onToggle,
     required this.onToggleExpand,
     required this.onAll,
     required this.onNone,
+    required this.onlyRecorded,
+    required this.onOnlyRecordedChanged,
+    required this.hideUncoveredInChart,
+    required this.onHideUncoveredChanged,
   });
 
   final AppLocalizations l10n;
@@ -1024,10 +1156,22 @@ class _SliceArea extends StatelessWidget {
   final Set<String> selection;
   final Set<String> collapsed;
   final List<(String, Color, Duration)> slices;
+
+  /// 剔除「无事项」片后的切片（饼图开关用；百分比重算）。
+  final List<(String, Color, Duration)> slicesWithoutUncovered;
+
   final ValueChanged<String> onToggle;
   final ValueChanged<String> onToggleExpand;
   final VoidCallback onAll;
   final VoidCallback onNone;
+
+  /// 「仅显示有记录的」开关（树默认列出全部分类与事项）。
+  final bool onlyRecorded;
+  final ValueChanged<bool> onOnlyRecordedChanged;
+
+  /// 饼图是否隐藏「无事项」片（树与指标卡不受影响）。
+  final bool hideUncoveredInChart;
+  final ValueChanged<bool> onHideUncoveredChanged;
 
   /// 切片区块高：树与饼图统一定高，左右两块等高对齐（此前各自按内容
   /// 撑高，树 320 / 饼图 300，高度参差）。
@@ -1054,21 +1198,55 @@ class _SliceArea extends StatelessWidget {
               hourUnit: l10n.unitHour,
               minuteUnit: l10n.unitMinute,
               fillHeight: fill,
+              toggleLabel: l10n.todayOnlyRecorded,
+              toggleValue: onlyRecorded,
+              onToggleChanged: onOnlyRecordedChanged,
             );
         final treeCard = SizedBox(
           height: side ? blockHeight : null,
           child: buildTree(fill: side),
+        );
+        // 饼图卡：标题右侧挂「隐藏无事项」开关（只影响这张图，不改树/指标）。
+        // 页面侧已经算好两份切片（含/不含无事项），这里按开关取一份即可——
+        // 不要在组件里按标签过滤：标签随语言变化，用户也可能把事项叫「无事项」。
+        final visibleSlices = hideUncoveredInChart
+            ? slicesWithoutUncovered
+            : slices;
+        final pieToggle = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.stHideUncovered,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            SizedBox(
+              height: 22,
+              width: 32,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: Switch(
+                  value: hideUncoveredInChart,
+                  onChanged: onHideUncoveredChanged,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
+          ],
         );
         final pieCard = SizedBox(
           height: side ? blockHeight : null,
           child: _Card(
             title: l10n.todayShareChart,
             fillHeight: side,
+            trailing: pieToggle,
             // 空数据也进同一个环：SharePieChart 无切片时画空环占位，
             // 卡片骨架、环位置与有数据时一致（不再退化成一句提示）。
             child: Center(
               child: SharePieChart(
-                slices: slices,
+                slices: visibleSlices,
                 hourUnit: l10n.unitHour,
                 minuteUnit: l10n.unitMinute,
               ),
@@ -1082,9 +1260,10 @@ class _SliceArea extends StatelessWidget {
               const SizedBox(height: AppSpacing.lg),
               _Card(
                 title: l10n.todayShareChart,
+                trailing: pieToggle,
                 // 空数据同宽档：空环占位，保持卡片骨架一致。
                 child: SharePieChart(
-                  slices: slices,
+                  slices: visibleSlices,
                   hourUnit: l10n.unitHour,
                   minuteUnit: l10n.unitMinute,
                 ),
@@ -1117,15 +1296,20 @@ class _Card extends StatelessWidget {
     required this.title,
     required this.child,
     this.fillHeight = false,
+    this.trailing,
   });
 
   final String title;
   final Widget child;
   final bool fillHeight;
 
+  /// 标题右侧的附加控件（如「隐藏无事项」开关）；null = 只有标题。
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final action = trailing;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
@@ -1137,9 +1321,21 @@ class _Card extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              ?action,
+            ],
           ),
           const SizedBox(height: 10),
           if (fillHeight) Expanded(child: child) else child,

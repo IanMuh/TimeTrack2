@@ -146,23 +146,29 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     unassignedActivityId: _unassignedId,
   );
 
-  /// 相邻条目之间 ≥ [kTlIdleThresholdMinutes] 的空隙总时长，口径与时间轴
-  /// 上实际画出的空闲行**完全一致**：
+  /// 「无事项」总时长，口径与时间轴上实际画出的空档行**完全一致**：
+  /// 当天开头到首条之前、条目之间、末条到当前时刻（未来不计）。
   ///
-  /// - 单日视图：整段连续算（跨夜条目也在同一条链上），日界取锚点日零点；
-  /// - 多日视图：逐日分组算，日界取各自日期（隔夜断档不算——昨天 23:00 到
-  ///   今天 09:00 是隔夜，不是当天漏记）。
+  /// - 单日视图：整段连续算，左界 = 锚点日零点、右界 = min(锚点日 24:00, now)；
+  /// - 多日视图：逐日分组算，每日只算自己那一天（隔夜断档不算——昨天
+  ///   23:00 到今天 09:00 是隔夜，不是当天没有事项）。
   ///
-  /// 两处若不同源就会出现"行上画着 8 小时空闲、汇总显示 0"的矛盾。
-  Duration _idleTotal() {
+  /// 与时间轴共用 [tlRowSpecs]：两处若各算一套就会出现"行上画着 8 小时
+  /// 无事项、汇总显示 0"的矛盾。
+  Duration _uncoveredTotal(DateTime now) {
     var total = Duration.zero;
-    void accumulate(List<TimeEntry> list, DateTime? boundary) {
+    void accumulate(
+      List<TimeEntry> list, {
+      required DateTime windowStart,
+      required DateTime windowEnd,
+    }) {
       for (final spec in tlRowSpecs(
         list,
-        now: DateTime.now(),
+        now: now,
         density: TlDensity.compact,
         includeIdle: true,
-        dayBoundary: boundary,
+        gapStart: windowStart,
+        gapEnd: windowEnd,
       )) {
         final from = spec.idleFrom;
         final to = spec.idleTo;
@@ -171,9 +177,11 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     }
 
     if (_spanIndex == 0) {
+      final dayEnd = DateTime(_anchor.year, _anchor.month, _anchor.day + 1);
       accumulate(
         [..._entries]..sort((a, b) => a.startAt.compareTo(b.startAt)),
-        _anchor,
+        windowStart: _anchor,
+        windowEnd: now.isBefore(dayEnd) ? now : dayEnd,
       );
       return total;
     }
@@ -182,11 +190,20 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       final d = DateTime(e.startAt.year, e.startAt.month, e.startAt.day);
       byDay.putIfAbsent(d, () => []).add(e);
     }
-    for (final day in byDay.keys) {
-      accumulate(
-        byDay[day]!..sort((a, b) => a.startAt.compareTo(b.startAt)),
-        day,
-      );
+    // 范围内每一天都要算（含没记录的日子——那些整天都是「无事项」）。
+    var cursor = DateTime(_anchor.year, _anchor.month, _anchor.day);
+    while (cursor.isBefore(_range.$2)) {
+      final dayEnd = DateTime(cursor.year, cursor.month, cursor.day + 1);
+      final end = now.isBefore(dayEnd) ? now : dayEnd;
+      if (end.isAfter(cursor)) {
+        accumulate(
+          (byDay[cursor] ?? const <TimeEntry>[])
+            ..sort((a, b) => a.startAt.compareTo(b.startAt)),
+          windowStart: cursor,
+          windowEnd: end,
+        );
+      }
+      cursor = dayEnd;
     }
     return total;
   }
@@ -453,7 +470,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     final width = MediaQuery.sizeOf(context).width;
     final metrics = TlRowMetrics.of(width, use24: _use24);
 
-    final idleTotal = _idleTotal();
+    final uncoveredTotal = _uncoveredTotal(now);
     final body = CustomScrollView(
       controller: _scroll,
       slivers: [
@@ -468,9 +485,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                 total: m.total,
                 sessions: m.sessions,
                 longest: _longest(now),
-                // 空闲只在真有 ≥5 分钟断档时出现（0 是噪音；隔夜断档已按日
-                // 截断，不会虚高）。
-                idle: idleTotal.inMinutes > 0 ? idleTotal : null,
+                // 「无事项」只在真有 ≥5 分钟空档时出现（0 是噪音；隔夜断档
+                // 已按日截断，不会虚高）。
+                idle: uncoveredTotal.inMinutes > 0 ? uncoveredTotal : null,
               ),
               if (_isFuture) ...[
                 const SizedBox(height: 10),
@@ -664,11 +681,20 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     }
     // 默认只展开锚点日：切到"本周"不会一次铺开几百行。
     final anchorDay = DateTime(_anchor.year, _anchor.month, _anchor.day);
-    // 范围内一条记录都没有时，仍保留锚点日的组头（0 条、可折叠）——
-    // 空跨度的骨架与有记录时一致，不退化成整块空态。
-    final days = byDay.isEmpty
+    // 组头覆盖：范围内**已有记录的日子** + **已经过去的空日子**（整天都是
+    // 「无事项」，要能看见）。纯未来的空日子不列——那里没有已发生的时间。
+    final elapsedDays = <DateTime>[];
+    var cursor = DateTime(_anchor.year, _anchor.month, _anchor.day);
+    while (cursor.isBefore(_range.$2)) {
+      if (now.isAfter(cursor)) elapsedDays.add(cursor);
+      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
+    }
+    final daySet = <DateTime>{...byDay.keys, ...elapsedDays};
+    // 范围内一条记录都没有且还没到今天时，仍保留锚点日的组头（0 条、
+    // 可折叠）——空跨度的骨架与有记录时一致，不退化成整块空态。
+    final days = daySet.isEmpty
         ? [anchorDay]
-        : (byDay.keys.toList()..sort((a, b) => b.compareTo(a)));
+        : (daySet.toList()..sort((a, b) => b.compareTo(a)));
     for (final day in days) {
       final isAnchor = day == anchorDay;
       final collapsed = isAnchor

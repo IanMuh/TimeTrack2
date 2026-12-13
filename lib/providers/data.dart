@@ -202,7 +202,9 @@ class StatsQuery {
     this.othersLabel = '其他',
     this.unassignedLabel = '未分类',
     this.unknownActivityLabel = '未知事项',
+    this.uncoveredLabel = '无事项',
     this.effectiveNow,
+    this.includeUncovered = true,
   }) : selectedNodes = (selectedNodes == null || selectedNodes.isEmpty)
             ? const <String>{}
             : Set<String>.unmodifiable(selectedNodes);
@@ -214,7 +216,13 @@ class StatsQuery {
   final String othersLabel;
   final String unassignedLabel;
   final String unknownActivityLabel;
+  final String uncoveredLabel;
   final DateTime? effectiveNow;
+
+  /// 图表是否包含「无事项」段（用户可在图表上单独隐藏）。
+  ///
+  /// 只影响柱图与环图的分段/占比；树上的「无事项」节点与页头总计恒不受影响。
+  final bool includeUncovered;
 
   @override
   bool operator ==(Object other) =>
@@ -226,6 +234,8 @@ class StatsQuery {
       other.othersLabel == othersLabel &&
       other.unassignedLabel == unassignedLabel &&
       other.unknownActivityLabel == unknownActivityLabel &&
+      other.uncoveredLabel == uncoveredLabel &&
+      other.includeUncovered == includeUncovered &&
       setEquals(other.selectedNodes, selectedNodes);
 
   @override
@@ -237,6 +247,8 @@ class StatsQuery {
         othersLabel,
         unassignedLabel,
         unknownActivityLabel,
+        uncoveredLabel,
+        includeUncovered,
         Object.hashAllUnordered(selectedNodes),
       );
 }
@@ -252,6 +264,7 @@ class StatsTreeQuery {
     required this.includeAuto,
     this.unassignedLabel = '未分类',
     this.unknownActivityLabel = '未知事项',
+    this.uncoveredLabel = '无事项',
     this.effectiveNow,
   });
 
@@ -260,6 +273,7 @@ class StatsTreeQuery {
   final bool includeAuto;
   final String unassignedLabel;
   final String unknownActivityLabel;
+  final String uncoveredLabel;
   final DateTime? effectiveNow;
 
   @override
@@ -270,6 +284,7 @@ class StatsTreeQuery {
       other.includeAuto == includeAuto &&
       other.unassignedLabel == unassignedLabel &&
       other.unknownActivityLabel == unknownActivityLabel &&
+      other.uncoveredLabel == uncoveredLabel &&
       other.effectiveNow == effectiveNow;
 
   @override
@@ -279,6 +294,7 @@ class StatsTreeQuery {
         includeAuto,
         unassignedLabel,
         unknownActivityLabel,
+        uncoveredLabel,
         effectiveNow,
       );
 }
@@ -287,14 +303,19 @@ class StatsTreeQuery {
 ///
 /// 与 [statsProvider] 共用同一个 `slicesForRange`，保证树上的时长与图上
 /// 分片/柱段同一口径。
+///
+/// 树上额外挂一个「无事项」根节点（[selectionUncoveredKey]），代表范围内
+/// 没有任何条目覆盖的时段——它是完整时间口径的一部分，不可在树里隐藏。
 final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
     StatsTreeQuery>((ref, query) async {
   ref.watch(dataRevisionProvider);
   final repo = ref.watch(statsRepositoryProvider);
+  // 与 statsProvider 同一时钟口径（见该 provider 内注释）。
+  final now = query.effectiveNow ?? ref.watch(nowProvider)?.call() ?? DateTime.now();
   final sliceResult = await repo.slicesForRange(
     start: query.start,
     end: query.end,
-    effectiveNow: query.effectiveNow,
+    effectiveNow: now,
     includeAuto: query.includeAuto,
   );
   final range = requireValue(sliceResult);
@@ -304,6 +325,8 @@ final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
     categoryById: categoryById,
     unassignedLabel: query.unassignedLabel,
     unknownActivityLabel: query.unknownActivityLabel,
+    uncovered: range.uncovered,
+    uncoveredLabel: query.uncoveredLabel,
   );
 }, isAutoDispose: true);
 
@@ -313,14 +336,20 @@ final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
 /// - [StatsSnapshot.rows]：占比图分组行（混合粒度）；
 /// - [StatsSnapshot.barDays]：按日事项堆叠柱图数据；
 /// - [StatsSnapshot.totalDuration]：页头总计。
+///
+/// 「无事项」段受 [StatsQuery.includeUncovered] 控制（图表可单独隐藏），
+/// 但它始终参与 [StatsSnapshot.uncoveredDuration]，树节点不受开关影响。
 final statsProvider = FutureProvider.family<StatsSnapshot, StatsQuery>(
   (ref, query) async {
     ref.watch(dataRevisionProvider);
     final repo = ref.watch(statsRepositoryProvider);
+    // 时钟必须走注入点（测试固定时钟；生产为系统时钟）。直接 `DateTime.now()`
+    // 会让"尚未到来的日期"在注入时钟下被当成已过去，柱图凭空补出灰色空档。
+    final now = query.effectiveNow ?? ref.watch(nowProvider)?.call() ?? DateTime.now();
     final sliceResult = await repo.slicesForRange(
       start: query.start,
       end: query.end,
-      effectiveNow: query.effectiveNow,
+      effectiveNow: now,
       includeAuto: query.includeAuto,
     );
     final range = requireValue(sliceResult);
@@ -328,31 +357,44 @@ final statsProvider = FutureProvider.family<StatsSnapshot, StatsQuery>(
     final categoryById = requireValue(await repo.categoryMap());
     // 选中集之外的条目不计入任何输出（总计/柱图/分组同口径）。
     final selected = repo.selectSlices(range.slices, query.selectedNodes);
+    // 「无事项」是树上的一个根节点：勾了才算进统计（清空全选时不显示）。
+    // 图表开关（includeUncovered）只决定柱图/环图是否画它，不影响总计。
+    final uncoveredSelected =
+        query.selectedNodes.contains(selectionUncoveredKey);
+    final uncoveredForCharts =
+        query.includeUncovered && uncoveredSelected ? range.uncovered : Duration.zero;
     final rows = repo.aggregate(
       selected,
       selectedNodes: query.selectedNodes,
       categoryById: categoryById,
       unassignedLabel: query.unassignedLabel,
       unknownActivityLabel: query.unknownActivityLabel,
+      uncovered: uncoveredForCharts,
+      uncoveredLabel: query.uncoveredLabel,
     );
     // 传入范围边界：范围内每一天都产出（含空日），柱间距均匀、不丢天。
     final barDays = repo.buildBarDays(
       selected,
       rangeStart: query.start,
       rangeEnd: query.end,
+      effectiveEnd: now,
       othersLabel: query.othersLabel,
       unknownActivityLabel: query.unknownActivityLabel,
+      includeUncovered: uncoveredForCharts > Duration.zero,
+      uncoveredLabel: query.uncoveredLabel,
     );
     var total = Duration.zero;
     for (final slice in selected) {
       total += slice.duration;
     }
-    return StatsSnapshot(
+    // 总计包含「无事项」（勾选时）——它是完整时间口径的一部分，不可隐藏。
+    if (uncoveredSelected) total += range.uncovered;    return StatsSnapshot(
       start: query.start,
       end: query.end,
       rows: List<StatsGroupRow>.unmodifiable(rows),
       barDays: List<StatsBarDay>.unmodifiable(barDays),
       totalDuration: total,
+      uncoveredDuration: uncoveredSelected ? range.uncovered : Duration.zero,
       containsRunningEntry: range.hasRunningEntry,
       selectedNodes: query.selectedNodes,
       includeAuto: query.includeAuto,

@@ -1070,6 +1070,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get todaySelectionTitle => 'Categories & activities';
 
   @override
+  String get todayUncovered => 'Uncovered';
+
+  @override
+  String get todayOnlyRecorded => 'Recorded only';
+
+  @override
   String get todayRemove => 'Remove';
 
   @override
@@ -1292,11 +1298,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get tlIdleSummary => 'Idle';
+  String get tlUncoveredSummary => 'Uncovered';
 
   @override
-  String tlIdleGap(String duration) {
-    return 'Idle $duration';
+  String tlUncoveredGap(String duration) {
+    return '$duration uncovered';
   }
 
   @override
@@ -1436,6 +1442,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get stExcludeAuto => 'Exclude auto entries';
+
+  @override
+  String get stHideUncovered => 'Hide uncovered in charts';
 
   @override
   String get stExcludeAutoHint =>

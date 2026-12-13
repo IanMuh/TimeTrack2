@@ -305,6 +305,100 @@ void main() {
       ]);
       expect(tree, isEmpty);
     });
+
+    test('includeEmpty：列出全部分类与事项（无记录时长为 0）', () {
+      final categories = <ActivityCategory>[
+        _cat('root', '工作'),
+        _cat('child', '项目A', parentId: 'root'),
+        _cat('empty', '空分类'),
+      ];
+      final activities = [
+        Activity(
+          id: 'a1',
+          name: '写代码',
+          color: 0xff0000,
+          isFavorite: false,
+          updatedAt: DateTime(2026, 8, 14),
+        ),
+        Activity(
+          id: 'a2',
+          name: '没记录的事',
+          color: 0x00ff00,
+          isFavorite: false,
+          updatedAt: DateTime(2026, 8, 14),
+        ),
+      ];
+      final tree = h.stats.buildSelectionTree(
+        [
+          _slice('a1', '写代码', 0xff0000,
+              primary: ('child', '项目A', 0),
+              ancestors: ['root', 'child'],
+              duration: const Duration(minutes: 30)),
+        ],
+        categoryById: {
+          for (final c in categories) c.id: c,
+        },
+        includeEmpty: true,
+        categories: categories,
+        activities: activities,
+        // 子分类下的活动 → 归到根节点
+        primaryCategoryByActivity: const {'a1': 'child', 'a2': 'root'},
+      );
+
+      final work = tree.firstWhere((n) => n.key == selectionCategoryKey('root'));
+      // 有记录的事 + 无记录的事都在，后者时长 0。
+      expect(work.children.map((c) => c.label), containsAll(['写代码', '没记录的事']));
+      expect(
+        work.children.firstWhere((c) => c.label == '没记录的事').duration,
+        Duration.zero,
+      );
+      // 完全没有记录的分类也作为一个根出现（时长 0）。
+      expect(
+        tree.any((n) => n.key == selectionCategoryKey('empty')),
+        isTrue,
+        reason: '空分类也要列出',
+      );
+      // 根时长不变（只累计有记录的）。
+      expect(work.duration, const Duration(minutes: 30));
+    });
+
+    test('includeEmpty=false：只列有记录的节点（统计页口径）', () {
+      final categories = [_cat('root', '工作'), _cat('empty', '空分类')];
+      final tree = h.stats.buildSelectionTree(
+        [
+          _slice('a1', '写代码', 0xff0000,
+              primary: ('root', '工作', 0),
+              duration: const Duration(minutes: 30)),
+        ],
+        categoryById: {for (final c in categories) c.id: c},
+        includeEmpty: false,
+        categories: categories,
+      );
+      expect(tree.map((n) => n.key), [selectionCategoryKey('root')]);
+    });
+
+    test('「无事项」作为独立根节点参与（置底、不可与未分配混淆）', () {
+      final tree = h.stats.buildSelectionTree(
+        [
+          _slice('a1', 'A', 0, primary: ('c1', '一', 0),
+              duration: const Duration(minutes: 10)),
+          _slice('a2', 'B', 0, duration: const Duration(minutes: 5)),
+        ],
+        categoryById: {'c1': _cat('c1', '一')},
+        uncovered: const Duration(hours: 2),
+        uncoveredLabel: '无事项',
+      );
+      final uncovered = tree.firstWhere((n) => n.key == selectionUncoveredKey);
+      expect(uncovered.label, '无事项');
+      expect(uncovered.duration, const Duration(hours: 2));
+      expect(uncovered.children, isEmpty);
+      // 未分配与无事项都在末尾两个位置（它们不是真实分类；两者之间按
+      // 时长降序，不强行规定先后）。
+      expect(
+        tree.skip(tree.length - 2).map((n) => n.key),
+        containsAll([selectionUnassignedKey, selectionUncoveredKey]),
+      );
+    });
   });
 
   group('StatsRepository.aggregate（混合粒度）', () {
@@ -533,6 +627,76 @@ void main() {
 
     test('空切片 + 无范围 → 空列表', () {
       expect(h.stats.buildBarDays(const []), isEmpty);
+    });
+
+    test('includeUncovered：已过去的日子补灰段，未来日不补', () {
+      final effectiveEnd = DateTime(2026, 12, 3, 12);
+      final days = h.stats.buildBarDays(
+        [
+          _slice('a1', 'A', 0xff0000,
+              startAt: DateTime(2026, 12, 3, 9),
+              duration: const Duration(hours: 1)),
+        ],
+        rangeStart: DateTime(2026, 12, 1),
+        rangeEnd: DateTime(2026, 12, 5), // 半开 → 12/1..12/4
+        effectiveEnd: effectiveEnd,
+        includeUncovered: true,
+        uncoveredLabel: '无事项',
+      );
+      expect(days, hasLength(4));
+
+      // 12/1、12/2 是已过去的整天：整段都是无事项（24h）。
+      for (final d in days.take(2)) {
+        expect(d.segments.single.isUncovered, isTrue);
+        expect(d.segments.single.duration, const Duration(hours: 24));
+        expect(d.segments.single.label, '无事项');
+        // 无事项不计入 total（total 仍是"有记录的时长"）。
+        expect(d.total, Duration.zero);
+      }
+
+      // 12/3：09:00–10:00 有记录 → 无事项 = 12h − 1h = 11h，且置底。
+      final day3 = days[2];
+      expect(day3.segments.first.label, 'A');
+      expect(day3.segments.last.isUncovered, isTrue);
+      expect(day3.segments.last.duration, const Duration(hours: 11));
+
+      // 12/4 是未来日期：只有空柱，不补无事项。
+      expect(days[3].segments, isEmpty);
+      expect(days[3].total, Duration.zero);
+    });
+
+    test('includeUncovered：一天被完全覆盖时不产生无事项段', () {
+      final days = h.stats.buildBarDays(
+        [
+          _slice('a1', 'A', 0xff0000,
+              startAt: DateTime(2026, 12, 3),
+              duration: const Duration(hours: 24)),
+        ],
+        rangeStart: DateTime(2026, 12, 3),
+        rangeEnd: DateTime(2026, 12, 4),
+        effectiveEnd: DateTime(2026, 12, 4),
+        includeUncovered: true,
+      );
+      expect(days.single.segments.any((s) => s.isUncovered), isFalse);
+    });
+
+    test('includeUncovered：用实际区间求差，未来时段的记录不顶掉凌晨空档', () {
+      // 12/3 09:00 一条 1h，已过去终点是 12/3 00:30：
+      // 无事项 = 00:00–00:30（30 分钟），那条 09:00 的记录还没发生。
+      final days = h.stats.buildBarDays(
+        [
+          _slice('a1', 'A', 0xff0000,
+              startAt: DateTime(2026, 12, 3, 9),
+              duration: const Duration(hours: 1)),
+        ],
+        rangeStart: DateTime(2026, 12, 3),
+        rangeEnd: DateTime(2026, 12, 4),
+        effectiveEnd: DateTime(2026, 12, 3, 0, 30),
+        includeUncovered: true,
+      );
+      final uncovered =
+          days.single.segments.firstWhere((s) => s.isUncovered);
+      expect(uncovered.duration, const Duration(minutes: 30));
     });
 
     test('传入范围边界 → 每一天都产出（含零时长空日）', () {

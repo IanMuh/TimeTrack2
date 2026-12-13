@@ -64,6 +64,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   /// 上一次算出的选择树：换范围时新树算完前占位。
   List<SelectionNode> _lastTree = const [];
 
+  /// 图表里是否隐藏「无事项」段（用户可选；树与总计不受影响）。
+  bool _hideUncoveredInCharts = false;
+
   static DateTime _today() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -155,6 +158,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       includeAuto: !_excludeAuto,
       unassignedLabel: l10n.unassignedActivity,
       unknownActivityLabel: l10n.stUnknownActivity,
+      uncoveredLabel: l10n.todayUncovered,
     );
     final asyncTree = ref.watch(statsTreeProvider(treeQuery));
     final tree = asyncTree.value ?? _lastTree;
@@ -171,6 +175,10 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       othersLabel: l10n.stLegendOther,
       unassignedLabel: l10n.unassignedActivity,
       unknownActivityLabel: l10n.stUnknownActivity,
+      uncoveredLabel: l10n.todayUncovered,
+      // 「隐藏无事项」只作用于图表（柱图 + 环图）；树的「无事项」节点与
+      // 页头总计不受影响——用户可以只把灰色大块从占比里剔掉。
+      includeUncovered: !_hideUncoveredInCharts,
     );
     final async = ref.watch(statsProvider(query));
     final snapshot = async.value ?? _lastSnapshot;
@@ -481,6 +489,13 @@ class _StatsPageState extends ConsumerState<StatsPage> {
           value: _excludeAuto,
           onChanged: (v) => setState(() => _excludeAuto = v),
           label: l10n.stExcludeAuto,
+        ),
+        // 「隐藏无事项」只影响图表占比：范围里没记录的时间占了大半时，
+        // 柱图/环图会被灰色压平，用户可临时剔除只看到真实分布。
+        AppToggle(
+          value: _hideUncoveredInCharts,
+          onChanged: (v) => setState(() => _hideUncoveredInCharts = v),
+          label: l10n.stHideUncovered,
         ),
         _buildCompactFilterEntry(tree, scheme, twoPane: twoPane),
       ],

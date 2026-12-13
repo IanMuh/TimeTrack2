@@ -67,7 +67,7 @@ class TlSummaryStrip extends StatelessWidget {
       (l10n.todayTotalDuration, formatHm(total)),
       (l10n.timerTodaySessions, '$sessions'),
       (l10n.tlLongest, formatHm(longest)),
-      if (idle != null) (l10n.tlIdleSummary, formatHm(idle)),
+      if (idle != null) (l10n.tlUncoveredSummary, formatHm(idle)),
     ];
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -477,10 +477,22 @@ double tlRowHeightFor(
 }
 
 /// 计算一段条目（已按 startAt 升序）的行布局：条目行之间插入 ≥ 阈值 的
-/// 空闲行。首个条目前的清晨不算空闲（那是没记录，不是"漏记"）。
+/// 「无事项」行。
 ///
-/// [dayBoundary] 非空时（多日视图的单个日分组）把跨日断档截断：昨天 23:00
-/// 到今天 09:00 的 10 小时是**隔夜**，不该算成当天"空闲 600 分钟"。
+/// 口径（用户 2026-12-13 定稿）：**没有被条目覆盖的时间都算「无事项」**，
+/// 包括首个条目前的清晨与末条之后的时段。因此 [windowStart]/[windowEnd]
+/// 同时决定空档的两端边界：
+/// - 单日视图传当日 0 点 → 现在（未来时间不算）；历史日传整天；
+/// - 多日视图的每个日分组传该日边界，跨日断档自然被日界截断
+///   （昨天 23:00 到今天 09:00 是隔夜，不是当天空档）。
+///
+/// 未传窗口时退化为"只画条目之间的空隙"（不补首尾）。
+///
+/// [dayBoundary] 是历史兼容参数，等价于把左界钳到日界；新调用方直接传
+/// [windowStart] 即可。
+/// [gapStart]/[gapEnd] 是「无事项」行的**绘制边界**（通常为当日 0 点 →
+/// 现在），与 [windowStart]/[windowEnd]（时长裁剪窗口）分开：
+/// 多日视图里每段只铺自己那一天，右界还要钳到 `now`——未来时间还没发生。
 List<TlRowSpec> tlRowSpecs(
   List<TimeEntry> entries, {
   required DateTime now,
@@ -489,16 +501,34 @@ List<TlRowSpec> tlRowSpecs(
   DateTime? dayBoundary,
   DateTime? windowStart,
   DateTime? windowEnd,
+  DateTime? gapStart,
+  DateTime? gapEnd,
 }) {
   final rows = <TlRowSpec>[];
+  final rawLeft = gapStart ?? windowStart ?? dayBoundary;
+  final rawRight = gapEnd ?? windowEnd;
+  // 未来日期（右界早于左界）：没有"已过去但无记录"的时间——把边界置空，
+  // 补空档的两处都因边界为 null 自然跳过，效果等同"只画条目"。
+  final hasWindow = rawLeft == null ||
+      rawRight == null ||
+      rawLeft.isBefore(rawRight);
+  final leftBound = hasWindow ? rawLeft : null;
+  final rightBound = hasWindow ? rawRight : null;
+
+  void addGap(DateTime from, DateTime to) {
+    final gap = to.difference(from);
+    if (gap.inMinutes >= kTlIdleThresholdMinutes) {
+      rows.add(TlRowSpec.idle(idleFrom: from, idleTo: to));
+    }
+  }
+
   DateTime? prevEnd;
   for (final entry in entries) {
-    if (includeIdle && prevEnd != null) {
-      final from = _laterOf(prevEnd, dayBoundary);
-      final gap = entry.startAt.difference(from);
-      // gap 为负（空隙整段落在日界之前）时 inMinutes < 阈值，自然跳过。
-      if (gap.inMinutes >= kTlIdleThresholdMinutes) {
-        rows.add(TlRowSpec.idle(idleFrom: from, idleTo: entry.startAt));
+    if (includeIdle) {
+      // 首个条目前：只有给了窗口左界才补（否则"清晨"未知，不臆造）。
+      final from = prevEnd == null ? leftBound : _laterOf(prevEnd, leftBound);
+      if (from != null && entry.startAt.isAfter(from)) {
+        addGap(from, entry.startAt);
       }
     }
     rows.add(
@@ -515,6 +545,13 @@ List<TlRowSpec> tlRowSpecs(
     );
     // 运行中条目没有结束时刻：其后不可能有"空闲"（时间还在走）。
     prevEnd = entry.endAt;
+  }
+  // 末条之后到窗口右界：运行中条目的 prevEnd 为 null，自然不补。
+  if (includeIdle && rightBound != null) {
+    final from = prevEnd == null ? leftBound : _laterOf(prevEnd, leftBound);
+    if (from != null && rightBound.isAfter(from)) {
+      addGap(from, rightBound);
+    }
   }
   return rows;
 }
@@ -582,6 +619,24 @@ class TlTimelineSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final day = this.day;
     final l10n = AppLocalizations.of(context)!;
+    // 「无事项」行的边界与**时长裁剪窗口**分开算：
+    // - 多日视图每段只铺自己那一天（否则整段范围的空档会重复画在每一天）；
+    // - 右界钳到 now（未来时间还没发生，不能算成"没有事项"）。
+    final DateTime gapStart;
+    final DateTime gapEnd;
+    if (day != null) {
+      gapStart = DateTime(day.year, day.month, day.day);
+      final dayEnd = DateTime(day.year, day.month, day.day + 1);
+      gapEnd = now.isBefore(dayEnd) ? now : dayEnd;
+    } else {
+      final rawStart = windowStart;
+      final rawEnd = windowEnd;
+      gapStart = rawStart ?? now;
+      // 单日视图：窗口终点与 now 取较早者（历史日 = 整天，今天 = 到现在）。
+      var end = rawEnd ?? now;
+      if (now.isBefore(end)) end = now;
+      gapEnd = end;
+    }
     final specs = collapsed
         ? const <TlRowSpec>[]
         : tlRowSpecs(
@@ -592,6 +647,8 @@ class TlTimelineSection extends StatelessWidget {
             dayBoundary: day,
             windowStart: windowStart,
             windowEnd: windowEnd,
+            gapStart: gapStart,
+            gapEnd: gapEnd,
           );
     // 段内含秒级条目时整段用更宽的时段列，避免秒级文本被 ellipsis 截掉
     // 结束时刻；不含则保持紧凑列宽。
@@ -655,7 +712,8 @@ class TlTimelineSection extends StatelessWidget {
       final to = spec.idleTo!;
       final onTap = onIdleTap;
       return _IdleRow(
-        label: l10n.tlIdleGap(formatDurationCompact(to.difference(from))),
+        // 「无事项」而不是「空闲」：这段时间根本没有记录，不是"漏记的空闲"。
+        label: l10n.tlUncoveredGap(formatDurationCompact(to.difference(from))),
         // 无补记入口时只显示时长（历史/未来日期）。
         fillLabel: onTap == null ? null : l10n.tlIdleFill,
         onFill: onTap == null ? null : () => onTap(from, to),
