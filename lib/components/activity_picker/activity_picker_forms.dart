@@ -300,9 +300,12 @@ class _ActivityFormDialogState extends State<_ActivityFormDialog> {
     final media = MediaQuery.of(context);
     // 移动端长按进入编辑时，分类/副分类会把表单撑得很高；限制内容区高度，
     // 超出部分在表单内部滚动，不再遮住页面绝大部分。
-    final maxHeight = math.min(
-      520.0,
-      (media.size.height - media.viewInsets.bottom) * 0.62,
+    // **下界保护（r 修复）**：横屏/小窗口且键盘较高时
+    // `height - viewInsets.bottom` 可为负，BoxConstraints(maxHeight: 负数)
+    // 会触发断言。
+    final maxHeight = math.max(
+      0.0,
+      math.min(520.0, (media.size.height - media.viewInsets.bottom) * 0.62),
     );
     return AlertDialog(
       title: Text(widget.activity == null ? l10n.newActivity : l10n.edit),
@@ -526,9 +529,10 @@ class _CategoryFormDialogState extends State<_CategoryFormDialog> {
     final theme = Theme.of(context);
     final media = MediaQuery.of(context);
     // 编辑时父分类下拉可展开很长；限制内容高度，避免遮住页面。
-    final maxHeight = math.min(
-      420.0,
-      (media.size.height - media.viewInsets.bottom) * 0.55,
+    // 下界保护：同编辑活动表单（键盘高 + 小窗口时可为负）。
+    final maxHeight = math.max(
+      0.0,
+      math.min(420.0, (media.size.height - media.viewInsets.bottom) * 0.55),
     );
     // 编辑时父分类可选集合排除自身与子孙（防成环，契约无环不变量）。
     final descendants = widget.category == null

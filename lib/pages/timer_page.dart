@@ -213,9 +213,18 @@ class _TimerPageState extends ConsumerState<TimerPage> {
         onAction: _openPicker,
       );
     }
+    // **筛选失效回退（r 修复）**：分类在分类管理里被删除后，`_categoryFilterId`
+    // 仍指向它 → 快捷区按不存在的分类过滤出空列表，用户看到"无活动"却不知
+    // 是筛选残留。此处校验存在性，失效即按"全部"渲染（不 setState，避免
+    // build 期改状态；下次交互时用户再选即可覆盖）。
+    final effectiveFilterId =
+        _categoryFilterId != null &&
+                _categories.categoryById.containsKey(_categoryFilterId)
+            ? _categoryFilterId
+            : null;
     final quick = TimerQuickSection(
       l10n: l10n,
-      categoryFilterId: _categoryFilterId,
+      categoryFilterId: effectiveFilterId,
       rootCategories: _categories.childrenByParent[null] ?? const [],
       childrenByParent: _categories.childrenByParent,
       categoryById: _categories.categoryById,

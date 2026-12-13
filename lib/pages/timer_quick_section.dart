@@ -111,14 +111,24 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
     return map;
   }
 
+  /// 求分类链的根。
+  ///
+  /// **环检测（r 修复）**：原实现 guard 达到 64 次后静默把当前中间节点当根
+  /// 返回——分类父子链成环（或数据层给出异常深链）时，该节点不在
+  /// rootCategories 里，会以"未分类"呈现，问题被完全掩盖。改为用 visited
+  /// 集合检测环，命中即返回 null（调用方降级为未分类并告警）。
   String? _rootOf(String categoryId, Map<String, String?> parentOf) {
     var current = categoryId;
     var parent = parentOf[current];
-    var guard = 0;
-    while (parent != null && guard < 64) {
+    final visited = <String>{current};
+    while (parent != null) {
+      if (!visited.add(parent)) {
+        // 成环：无法确定根，降级为未分类。
+        debugPrint('TimerQuickSection: 分类父子链成环（$categoryId），降级为未分类');
+        return null;
+      }
       current = parent;
       parent = parentOf[current];
-      guard++;
     }
     return current;
   }

@@ -332,7 +332,10 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
     if (next != _hovered || moved) {
       setState(() {
         _hovered = next;
-        _hoverPos = next == null ? null : nextPos;
+        // **nextPos 为空时保留上次位置（r 修复）**：置 null 会让标签退回
+        // 居中，而下一帧微小移动又被 moved 判定触发 setState → 标签在
+        // "指针位置 ↔ 居中"之间跳动。
+        _hoverPos = next == null ? null : (nextPos ?? _hoverPos);
       });
     }
   }
@@ -437,8 +440,11 @@ class _StDailyBarChartState extends State<StDailyBarChart> {
       final isHovered = hoveredSegment == i;
       stacks.add(
         BarChartRodStackItem(
-          cursor,
-          next,
+          // **上限夹取（r 修复）**：单日分段合计若超过 1440 分钟（时间段
+          // 重叠/跨日未切分/数据异常），超出部分会被 fl_chart 静默裁掉，
+          // 柱高与 tooltip 展示的时长不一致（满格却显示 26 小时）。
+          cursor > _dayMinutes ? _dayMinutes : cursor,
+          next > _dayMinutes ? _dayMinutes : next,
           Color(seg.color),
           borderSide: isHovered
               ? BorderSide(

@@ -74,8 +74,11 @@ class AppRouter {
     return GoRoute(
       path: '/settings',
       name: 'settings',
-      pageBuilder: (context, state) =>
-          const NoTransitionPage(child: SettingsIndexPage()),
+      pageBuilder: (context, state) => NoTransitionPage(
+        // 与子分区页一致传 pageKey：无 key 时同层级切换会整页重建、状态丢失。
+        key: state.pageKey,
+        child: const SettingsIndexPage(),
+      ),
       redirect: (context, state) {
         // matchedLocation 在子路由导航时是父路由自身的匹配段（/settings），
         // 会把 /settings/<section> 深链一并劫持——必须用完整目标 uri 判定。
@@ -96,6 +99,20 @@ class AppRouter {
               child: SettingsSectionPage(sectionId: spec.id),
             ),
           ),
+        // **未知/历史分区兜底（r 修复）**：原枚举没有兜底段，深链到
+        // `/settings/font` 这类未知段会落到 go_router 内置错误页（其文案是
+        // 硬编码英文，违反"用户可见文字走 ARB"）。交给页面内的
+        // settingsSectionById 归一（已实现"未知段回退 general"）。
+        GoRoute(
+          path: ':section',
+          name: 'settings-unknown-section',
+          pageBuilder: (context, state) => NoTransitionPage(
+            key: state.pageKey,
+            child: SettingsSectionPage(
+              sectionId: state.pathParameters['section'] ?? '',
+            ),
+          ),
+        ),
       ],
     );
   }

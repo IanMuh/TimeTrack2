@@ -31,7 +31,10 @@ Future<String> sha256File(
     await for (final chunk in file.openRead()) {
       converter.add(chunk);
       bytesRead += chunk.length;
-      onProgress?.call(bytesRead, total);
+      // **进度上限钳制（r 修复）**：total 是读取前的一次快照——若文件在
+      // 读取过程中被追加（与写入/下载并发），bytesRead 可能超过 total，
+      // 进度会大于 100% 或分母失真。钳到 total 避免 UI 越界。
+      onProgress?.call(bytesRead > total ? total : bytesRead, total);
     }
   } finally {
     // 无论成功/异常都关闭 converter（回调异常同样走 finally），保证哈希流状态完整。
@@ -74,7 +77,16 @@ class Sha256Sink {
   }
 
   /// 累计一块数据。
-  void add(List<int> chunk) => _converter.add(chunk);
+  ///
+  /// **closed 守卫（r 修复）**：`digest()` 之后 `_converter` 已关闭，继续 add
+  /// 会由底层 crypto sink 抛出无上下文的 StateError（hash 已关闭）。本类是
+  /// 下载器共享的累积器，调用顺序出错时难以定位——显式抛可诊断的错误。
+  void add(List<int> chunk) {
+    if (_closed) {
+      throw StateError('Sha256Sink.add 在 digest() 之后调用（哈希已关闭）');
+    }
+    _converter.add(chunk);
+  }
 
   /// 结束累积并返回 hex 小写摘要。**幂等（r2）**：显式 `_closed` 标志保证
   /// 只 close 一次——不依赖底层 sink 对重复 close 的处理（Sink.close 契约是

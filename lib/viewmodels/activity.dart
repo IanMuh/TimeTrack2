@@ -17,11 +17,13 @@ class Activity {
     this.deletedAt,
     this.isUnassigned = false,
     this.isOneOff = false,
-  }) : assert(id != '', 'id 不能为空') {
+  }) : assert(id.trim().isNotEmpty, 'id 不能为空') {
     // release 下 assert 被移除：直接构造/copyWith 传空 id 是绕过 fromMap 硬校验的
     // 旁路，空 id 会污染 ==/hashCode 且持久化后无法再反序列化（加载失败）。
-    if (id.isEmpty) {
-      throw ArgumentError.value(id, 'id', 'id 不能为空');
+    // **trim 后判空（r 修复）**：纯空白 id（`'   '`）原先可绕过校验成为合法
+    // 主键。与 ActivityCategoryLink.fromMap 的 fromMap 校验口径对齐。
+    if (id.trim().isEmpty) {
+      throw ArgumentError.value(id, 'id', 'id 不能为空或纯空白');
     }
   }
 

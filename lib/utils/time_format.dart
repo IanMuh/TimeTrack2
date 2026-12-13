@@ -12,6 +12,10 @@ library;
 /// 数字恒两位补零（tabular figures 由调用方样式保证——契约 §8 实时数字
 /// 稳定不跳动）。
 String formatClock(int hour, int minute, {required bool use24}) {
+  // **范围守卫（r 修复）**：本函数是跨页统一出口，越界入参会静默产出
+  // `24:00`、`09:60` 甚至 12 小时制下 `12:00 AM`(hour=24) 这类错误文本。
+  assert(hour >= 0 && hour <= 23, 'hour 必须在 0..23（传入 $hour）');
+  assert(minute >= 0 && minute <= 59, 'minute 必须在 0..59（传入 $minute）');
   final mm = minute.toString().padLeft(2, '0');
   if (use24) {
     return '${hour.toString().padLeft(2, '0')}:$mm';

@@ -315,15 +315,20 @@ mixin RepositoryMappings {
   /// 字符串比较都会错。统一补到 6 位微秒（`UTC 偏移恒为 Z`）保证字典序恒等于时间序。
   String utcString(DateTime value) {
     final utc = value.toUtc();
-    final iso = utc.toIso8601String(); // 恒形如 ...T00:00:00.123Z / .123456Z / .000Z
+    final iso = utc.toIso8601String(); // 形如 ...T00:00:00.123Z / .123456Z / ...T00:00:00Z
     // 小数部分补到 6 位微秒：3 位（毫秒/整秒）补 3 个零，6 位原样。
     // 注：raw string 中 `$` 原样传给正则 = 结束锚点；写 `\$` 反而匹配字面 $（恒不命中）。
     final match = _utcFractionRe.firstMatch(iso);
     if (match == null) {
-      // **fail-fast（r 修复）**：Dart 的 toIso8601String 输出格式若变化（小数段
-      // 省略/位数异常），静默返回原串会无声破坏"字典序=时间序"不变式（LWW/
-      // 跨日拆分全错且无告警）——显式抛错让调用方（仓储 catch 转 AppResult）
-      // 感知。
+      // **无小数段兜底（r 修复）**：Dart 的 toIso8601String 在微秒、毫秒均为
+      // 0 时会省略小数段（输出 `...T00:00:00Z`）。原实现直接抛 StateError，
+      // 使整条写库/同步写入失败。补 `.000000` 既保持"字典序=时间序"不变式，
+      // 又避免写路径硬失败。
+      if (iso.endsWith('Z') && !iso.contains('.')) {
+        return '${iso.substring(0, iso.length - 1)}.000000Z';
+      }
+      // 其余形态（格式真异常）：仍 fail-fast——静默返回原串会无声破坏
+      // "字典序=时间序"（LWW/跨日拆分全错且无告警）。
       throw StateError('utcString 无法识别 toIso8601String 输出格式：$iso');
     }
     final micros = match.group(1)! + (match.group(2) ?? '000');

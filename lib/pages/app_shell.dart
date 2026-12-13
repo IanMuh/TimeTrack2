@@ -370,11 +370,22 @@ class _AppShellState extends ConsumerState<AppShell>
     final active = ref.read(reminderStoreProvider).active;
     if (active == null || active.method != ReminderMethod.dialog) return;
     if (_shownReminderDialogId == active.id) return;
-    _shownReminderDialogId = active.id;
+    // **"已展示"标记在确实展示之后才写（r 修复）**：原实现先写标记再
+    // postFrame 展示——若 _showReminderDialog 对未知子类型静默返回（未来
+    // 新增类型/分支拼写不一致），该提醒既不会展示、也不会再重试。
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _showReminderDialog(active);
+      if (_reminderDialogHandled(active)) {
+        _shownReminderDialogId = active.id;
+      }
     });
   }
+
+  /// 该提醒类型是否已被 _showReminderDialog 处理（已知子类型）。
+  /// 未知类型返回 false，使调用方不写"已展示"标记，留待后续重试。
+  static bool _reminderDialogHandled(ReminderRequest request) =>
+      request is OngoingReminder || request is QuickStartReminder;
 
   void _onUpdateChanged() {
     if (!mounted) return;
@@ -391,7 +402,14 @@ class _AppShellState extends ConsumerState<AppShell>
     }
     final version = update.status.latestVersion;
     if (_updateSnackbarShownVersions.add(version)) {
-      _showUpdateAvailableSnackBar(version);
+      // **延后到帧后（r 修复）**：本回调可能由 build/布局阶段的状态变更
+      // 触发（如启动编排在首帧内写更新状态）——同步 showSnackBar 会在
+      // ScaffoldMessenger 内部 setState 触发 "setState() called during build"。
+      // 与上面的强制更新对话框口径一致。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showUpdateAvailableSnackBar(version);
+      });
     }
   }
 
