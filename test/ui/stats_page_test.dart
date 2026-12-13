@@ -334,6 +334,55 @@ void main() {
       );
       store.dispose();
     });
+
+    testWidgets('默认列出全部分类与事项；「仅显示有记录的」可收敛', (tester) async {
+      final store = await _createStore();
+      await _seed(store);
+      // 再造一个范围内完全没有记录的分类（含一个没用到的事项）。
+      final empty = (await store.category.createCategory(
+        name: '空闲分类',
+        color: 0xff22c55e,
+      )).requireValue();
+      final activities = (await store.activities.activities()).requireValue();
+      final commute = activities.firstWhere((a) => a.name == '通勤');
+      await store.category.setActivityCategories(
+        activityId: commute.id,
+        primaryCategoryId: empty.id,
+      );
+      await store.category.reload();
+      await _pump(tester, store);
+
+      var tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      // 默认全量：没记录的分类与事项也在。
+      expect(
+        tree.nodes.map((n) => n.key),
+        contains(selectionCategoryKey(empty.id)),
+      );
+      final emptyNode = tree.nodes
+          .firstWhere((n) => n.key == selectionCategoryKey(empty.id));
+      expect(emptyNode.children.map((c) => c.label), contains('通勤'));
+      expect(emptyNode.children.single.duration, Duration.zero);
+
+      // 打开开关 → 收敛到只列有记录的节点。
+      tree.onToggleChanged!(true);
+      await tester.pumpAndSettle();
+      tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      expect(
+        tree.nodes.map((n) => n.key),
+        isNot(contains(selectionCategoryKey(empty.id))),
+        reason: '无记录的分类应被收敛掉',
+      );
+
+      // 关掉 → 回到全部。
+      tree.onToggleChanged!(false);
+      await tester.pumpAndSettle();
+      tree = tester.widget<SelectionTree>(find.byType(SelectionTree));
+      expect(
+        tree.nodes.map((n) => n.key),
+        contains(selectionCategoryKey(empty.id)),
+      );
+      store.dispose();
+    });
   });
 
   group('柱图按事项堆叠', () {

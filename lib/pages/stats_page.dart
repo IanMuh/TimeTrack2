@@ -67,6 +67,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
   /// 图表里是否隐藏「无事项」段（用户可选；树与总计不受影响）。
   bool _hideUncoveredInCharts = false;
 
+  /// 选择树是否只显示范围内有记录的节点（默认 false = 列出全部分类与事项）。
+  ///
+  /// 与今日页同一套交互；只影响树上列什么，不影响 [_selection]——隐藏的
+  /// 节点仍保持勾选，切回来时状态还在。
+  bool _onlyRecorded = false;
+
   static DateTime _today() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -159,6 +165,8 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       unassignedLabel: l10n.unassignedActivity,
       unknownActivityLabel: l10n.stUnknownActivity,
       uncoveredLabel: l10n.todayUncovered,
+      // 与今日页一致：默认列出全部分类与事项（无记录的显示 0）。
+      includeEmpty: !_onlyRecorded,
     );
     final asyncTree = ref.watch(statsTreeProvider(treeQuery));
     final tree = asyncTree.value ?? _lastTree;
@@ -440,6 +448,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
                   hourUnit: l10n.unitHour,
                   minuteUnit: l10n.unitMinute,
                   hint: l10n.stSelectionHint,
+                  toggleLabel: l10n.todayOnlyRecorded,
+                  toggleValue: _onlyRecorded,
+                  onToggleChanged: (v) => _mutate(() {
+                    _onlyRecorded = v;
+                    setSheetState(() {});
+                  }),
                 );
               },
             ),
@@ -642,6 +656,9 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       hourUnit: l10n.unitHour,
       minuteUnit: l10n.unitMinute,
       hint: l10n.stSelectionHint,
+      toggleLabel: l10n.todayOnlyRecorded,
+      toggleValue: _onlyRecorded,
+      onToggleChanged: (v) => _mutate(() => _onlyRecorded = v),
     );
   }
 

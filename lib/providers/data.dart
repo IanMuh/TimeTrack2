@@ -266,6 +266,7 @@ class StatsTreeQuery {
     this.unknownActivityLabel = '未知事项',
     this.uncoveredLabel = '无事项',
     this.effectiveNow,
+    this.includeEmpty = true,
   });
 
   final DateTime start;
@@ -276,6 +277,10 @@ class StatsTreeQuery {
   final String uncoveredLabel;
   final DateTime? effectiveNow;
 
+  /// true（默认）= 列出库中全部分类与事项（范围内无记录的显示 0）；
+  /// false = 只列范围内有记录的节点。
+  final bool includeEmpty;
+
   @override
   bool operator ==(Object other) =>
       other is StatsTreeQuery &&
@@ -285,7 +290,8 @@ class StatsTreeQuery {
       other.unassignedLabel == unassignedLabel &&
       other.unknownActivityLabel == unknownActivityLabel &&
       other.uncoveredLabel == uncoveredLabel &&
-      other.effectiveNow == effectiveNow;
+      other.effectiveNow == effectiveNow &&
+      other.includeEmpty == includeEmpty;
 
   @override
   int get hashCode => Object.hash(
@@ -296,6 +302,7 @@ class StatsTreeQuery {
         unknownActivityLabel,
         uncoveredLabel,
         effectiveNow,
+        includeEmpty,
       );
 }
 
@@ -303,6 +310,10 @@ class StatsTreeQuery {
 ///
 /// 与 [statsProvider] 共用同一个 `slicesForRange`，保证树上的时长与图上
 /// 分片/柱段同一口径。
+///
+/// 树默认列出**库里全部分类与事项**（范围内无记录的显示 0）——与今日页
+/// 一致，用户先看到完整结构再筛选；[StatsTreeQuery.includeEmpty] 可收敛
+/// 回「只列范围内有记录的节点」。
 ///
 /// 树上额外挂一个「无事项」根节点（[selectionUncoveredKey]），代表范围内
 /// 没有任何条目覆盖的时段——它是完整时间口径的一部分，不可在树里隐藏。
@@ -320,6 +331,30 @@ final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
   );
   final range = requireValue(sliceResult);
   final categoryById = requireValue(await repo.categoryMap());
+  if (!query.includeEmpty) {
+    return repo.buildSelectionTree(
+      range.slices,
+      categoryById: categoryById,
+      unassignedLabel: query.unassignedLabel,
+      unknownActivityLabel: query.unknownActivityLabel,
+      uncovered: range.uncovered,
+      uncoveredLabel: query.uncoveredLabel,
+    );
+  }
+  // 全量模式：额外加载全部分类/事项/主分类归属用于补齐无记录节点。
+  final categories = requireValue(await repo.categories.categories());
+  final activities = requireValue(await repo.activities.activities());
+  final links = requireValue(await repo.categories.links());
+  final primaryByActivity = <String, String?>{};
+  for (final link in links) {
+    if (link.isDeleted || !categoryById.containsKey(link.categoryId)) continue;
+    // 主分类优先（与仓储 _primaryOf 同语义）：首个有效链接兜底。
+    if (link.isPrimary) {
+      primaryByActivity[link.activityId] = link.categoryId;
+    } else {
+      primaryByActivity.putIfAbsent(link.activityId, () => link.categoryId);
+    }
+  }
   return repo.buildSelectionTree(
     range.slices,
     categoryById: categoryById,
@@ -327,6 +362,10 @@ final statsTreeProvider = FutureProvider.family<List<SelectionNode>,
     unknownActivityLabel: query.unknownActivityLabel,
     uncovered: range.uncovered,
     uncoveredLabel: query.uncoveredLabel,
+    includeEmpty: true,
+    categories: categories,
+    activities: activities,
+    primaryCategoryByActivity: primaryByActivity,
   );
 }, isAutoDispose: true);
 
