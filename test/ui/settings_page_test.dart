@@ -324,6 +324,34 @@ void main() {
     store.dispose();
   });
 
+  testWidgets('深链未知分区：回退 general（不落到 go_router 英文错误页）',
+      (tester) async {
+    final store = await _createStore();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      TimeTrack2App(container: store.container, locale: const Locale('zh')),
+    );
+    await tester.pumpAndSettle();
+    final ctx = tester.element(find.text('TimeTrack').first);
+    // 未知分区段：原实现无兜底路由 → go_router 内置错误页（硬编码英文，
+    // 违反"用户可见文字走 ARB"）。现由 settingsSectionById 归一到 general。
+    GoRouter.of(ctx).go('/settings/not-a-section');
+    await tester.pumpAndSettle();
+    expect(find.byType(GeneralSection), findsOneWidget,
+        reason: '未知分区应回退 general');
+    // go_router 内置错误页的特征文案不应出现。
+    // 大小写不敏感正则：go_router 内置文案是 "No routes for location"（首字母
+    // 大写），小写字面量精确匹配永远不命中 → 该断言会恒真（vacuous）。
+    expect(
+      find.textContaining(RegExp('no routes for location', caseSensitive: false)),
+      findsNothing,
+      reason: '不得落到 go_router 英文错误页',
+    );
+    store.dispose();
+  });
+
   testWidgets('窄屏深链无栈直达分区：返回键兜底回列表页（canPop=false 路径）',
       (tester) async {
     final store = await _createStore();

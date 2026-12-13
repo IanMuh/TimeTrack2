@@ -216,5 +216,69 @@ void main() {
         reason: '首块前出错向上传播',
       );
     });
+
+    test('Sha256Sink：digest() 之后 add 抛可诊断的 StateError', () {
+      final sink = Sha256Sink()..add([1, 2, 3]);
+      sink.digest();
+      expect(
+        () => sink.add([4]),
+        throwsA(isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('哈希已关闭'),
+        )),
+        reason: '调用顺序出错时须给出可定位错误，而非底层无上下文异常',
+      );
+    });
+  });
+
+  group('sha256File 进度钳制', () {
+    test('读取过程中文件变长：进度不超过首次快照 total', () async {
+      final dir = await Directory.systemTemp.createTemp('sha256_progress');
+      try {
+        final file = File('${dir.path}/data.bin')
+          ..writeAsBytesSync(List<int>.filled(100 * 1024, 7));
+        final progress = <MapEntry<int, int>>[];
+        var appended = false;
+        final digest = await sha256File(file.path, onProgress: (read, total) {
+          progress.add(MapEntry(read, total));
+          // 回调在读取循环内同步执行：此时追加数据可稳定制造
+          // 「bytesRead 超过读取前 total 快照」的失真场景。
+          if (!appended && read > 0) {
+            appended = true;
+            file.writeAsBytesSync(
+              List<int>.filled(50 * 1024, 9),
+              mode: FileMode.append,
+            );
+          }
+        });
+        final total = progress.first.value;
+        // **区分度前提**：追加必须真的发生，且若读循环读到 EOF，bytesRead
+        // 才会超过 total 快照（否则钳制分支不被触达、断言恒真）。
+        expect(appended, isTrue, reason: '回调内追加应已发生');
+        expect(file.lengthSync(), greaterThan(total),
+            reason: '文件已变长，bytesRead 才可能超过 total 快照');
+        // **证明读到 EOF（钳制分支确被触达）**：只有读循环把追加的 50KB 也
+        // 读进来，digest 才会等于「100KB(7) + 50KB(9)」的哈希。若读循环按
+        // 打开时的长度快照提前停下，bytesRead 不会超 total、钳制分支未被
+        // 执行，下面的断言会恒真——本断言把该退化场景排除掉。
+        final expected = <int>[
+          ...List<int>.filled(100 * 1024, 7),
+          ...List<int>.filled(50 * 1024, 9),
+        ];
+        expect(digest, await sha256Stream(Stream.value(expected)),
+            reason: '读循环须读到 EOF（含追加数据），否则钳制分支未被覆盖');
+        for (final p in progress) {
+          expect(p.key, lessThanOrEqualTo(total),
+              reason: '进度不得超过首次快照的 total（否则 UI 会显示 >100%）');
+        }
+      } finally {
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // 临时目录清理失败忽略。
+        }
+      }
+    });
   });
 }

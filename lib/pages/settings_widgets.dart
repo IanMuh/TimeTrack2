@@ -682,9 +682,11 @@ class SettingsInfoBanner extends StatelessWidget {
         border: Border.all(color: SettingsSky.base.withValues(alpha: 0.25)),
       ),
       child: DefaultTextStyle(
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall!.copyWith(color: scheme.onSurface, height: 1.4),
+        // 不用 `!`：上游若裁剪/自定义 TextTheme 使 bodySmall 为 null，
+        // build 阶段会抛空指针。给出兜底样式。
+        style: (Theme.of(context).textTheme.bodySmall ??
+                const TextStyle())
+            .copyWith(color: scheme.onSurface, height: 1.4),
         child: child,
       ),
     );
@@ -728,7 +730,8 @@ class SettingsAmberNotice extends StatelessWidget {
         color: Colors.amber.withValues(alpha: 0.07),
       ),
       child: DefaultTextStyle(
-        style: Theme.of(context).textTheme.bodySmall!,
+        // 同 SettingsInfoBanner：不用 `!`，防自定义 TextTheme 下空指针。
+        style: Theme.of(context).textTheme.bodySmall ?? const TextStyle(),
         child: child,
       ),
     );

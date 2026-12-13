@@ -128,6 +128,14 @@ void main() {
       expect(latestForEntry!.message, '补记');
     });
 
+    test('非法分页参数：负 limit/offset 显式失败（不被当作不限量）', () async {
+      // SQLite 中 LIMIT -1 表示"不限制"——若透传会把整表一次返回。
+      final negLimit = await h.actionLogs.logs(limit: -1);
+      expect(negLimit.isSuccess, isFalse, reason: '负 limit 必须被拒绝');
+      final negOffset = await h.actionLogs.logs(offset: -1);
+      expect(negOffset.isSuccess, isFalse, reason: '负 offset 必须被拒绝');
+    });
+
     test('同时间戳排序稳定（次级键 id）', () async {
       final t = DateTime(2026, 8, 10, 9, 0);
       for (var i = 0; i < 5; i++) {

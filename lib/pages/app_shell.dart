@@ -370,9 +370,15 @@ class _AppShellState extends ConsumerState<AppShell>
     final active = ref.read(reminderStoreProvider).active;
     if (active == null || active.method != ReminderMethod.dialog) return;
     if (_shownReminderDialogId == active.id) return;
-    _shownReminderDialogId = active.id;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _showReminderDialog(active);
+    // **"已展示"标记由 _showReminderDialog 的返回值决定（r 修复）**：
+    // 类型分派收敛到展示方法的唯一一处（原 _reminderDialogHandled 与
+    // _showReminderDialog 内部是两份并行真值源，新增子类型时易反向漂移）。
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final shown = await _showReminderDialog(active);
+      if (shown && mounted) {
+        _shownReminderDialogId = active.id;
+      }
     });
   }
 
@@ -391,7 +397,14 @@ class _AppShellState extends ConsumerState<AppShell>
     }
     final version = update.status.latestVersion;
     if (_updateSnackbarShownVersions.add(version)) {
-      _showUpdateAvailableSnackBar(version);
+      // **延后到帧后（r 修复）**：本回调可能由 build/布局阶段的状态变更
+      // 触发（如启动编排在首帧内写更新状态）——同步 showSnackBar 会在
+      // ScaffoldMessenger 内部 setState 触发 "setState() called during build"。
+      // 与上面的强制更新对话框口径一致。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showUpdateAvailableSnackBar(version);
+      });
     }
   }
 
@@ -489,16 +502,23 @@ class _AppShellState extends ConsumerState<AppShell>
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+  /// 时长格式化（负值归零）：本方法服务于**提醒横幅与提醒对话框**。
+  /// 计时条由 `GlobalTimerBar._formatElapsed` 单独钳零——**两处各自归零，
+  /// 修改其一时勿删另一处**。设备时钟回拨/注入时钟回退时 difference 为负，
+  /// 否则会渲染出 `-1:30` 之类畸形文案。
   String _formatElapsed(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final safe = d.isNegative ? Duration.zero : d;
+    final h = safe.inHours;
+    final m = safe.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = safe.inSeconds.remainder(60).toString().padLeft(2, '0');
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
   /// §5.2 场景 1/快速提醒：对话框载体（按请求类型装配按钮组）。
-  Future<void> _showReminderDialog(ReminderRequest request) async {
-    if (!mounted) return;
+  /// 展示提醒对话框。返回是否真的展示（未知子类型返回 false，调用方
+  /// 据此不写"已展示"标记）。
+  Future<bool> _showReminderDialog(ReminderRequest request) async {
+    if (!mounted) return false;
     final store = ref.read(reminderStoreProvider);
     if (request is OngoingReminder) {
       await showDialog<void>(
@@ -580,7 +600,7 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         },
       );
-      return;
+      return true;
     }
     if (request is QuickStartReminder) {
       await showDialog<void>(
@@ -634,7 +654,11 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         },
       );
+      return true;
     }
+    // 未知提醒子类型：不展示，返回 false 让调用方不写"已展示"标记。
+    debugPrint('AppShell: 未处理的提醒类型 ${request.runtimeType}，跳过展示');
+    return false;
   }
 
   /// §5.2 场景 4：更新可用 Snackbar（查看 → 设置页；忽略 → 持久化忽略）。
@@ -1040,6 +1064,9 @@ class _AppShellState extends ConsumerState<AppShell>
             recording = true;
             name = snap.activityName;
             color = Color(snap.activityColor ?? Activity.defaultColor);
+            // 时长此处不做归零：渲染侧 GlobalTimerBar._formatElapsed 已钳零，
+            // 而本类提醒横幅经 _formatElapsed（同样已钳零）——归零下沉到
+            // 格式化出口，避免多处重复且遗漏。
             elapsed = now!.difference(snap.startAt!);
           }
         }

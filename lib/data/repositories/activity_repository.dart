@@ -160,14 +160,17 @@ class ActivityRepository with RepositoryMappings {
   /// 恢复 one-off 活动（删除后重新激活）。
   Future<AppResult<Activity>> restoreOneOffActivity(Activity activity) async {
     try {
-      if (!activity.isOneOff) {
-        return const AppFailure('仅 one-off 活动可恢复');
-      }
-      // 重读-判-写同一事务：基于库内最新状态判定（陈旧对象不误判）。
+      // 重读-判-写同一事务：**one-off 判定基于库内最新状态**（r 修复）——
+      // 原实现用调用方传入的（可能陈旧的）对象判定，若 DB 行已被并发 LWW
+      // 改成非 one-off，会把非 one-off 活动强行复活成 one-off；反之若传入
+      // 对象非 one-off 但库内是，合法恢复会被误拒。
       return await database.transaction(() async {
         final current = await _activityById(activity.id);
         if (current == null) {
           return AppFailure('活动不存在：${activity.id}');
+        }
+        if (!current.isOneOff) {
+          return const AppFailure('仅 one-off 活动可恢复');
         }
         if (!current.isDeleted) {
           return AppSuccess(current); // 未删除：幂等

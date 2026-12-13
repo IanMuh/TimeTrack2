@@ -11,7 +11,14 @@ class ActivityColorDot extends StatelessWidget {
     super.key,
     this.size = 12,
     this.ringWidth = 2,
-  });
+  })  : assert(size > 0, 'size 必须为正'),
+        // **尺寸契约（r 修复）**：2*ringWidth >= size 时彩色本体被描边完全
+        // 盖住（如 size:6 + ringWidth:2 只剩 2px、size:4 完全不可见）。
+        assert(ringWidth >= 0, 'ringWidth 不能为负'),
+        assert(
+          ringWidth * 2 < size,
+          'ringWidth*2 必须小于 size，否则色点被描边完全覆盖',
+        );
 
   final Color color;
   final double size;

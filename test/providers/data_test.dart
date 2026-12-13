@@ -88,6 +88,35 @@ void main() {
       expect(activities.where((a) => a.id == unassigned), hasLength(1));
       expect(activities.where((a) => a.isUnassigned), hasLength(1));
     });
+
+    test('dayEntriesProvider 键契约：非零点键触发断言（debug 期暴露误用）', () async {
+      final container = createTestContainer();
+      await pumpAppStore(container);
+      // 固定时刻（不用 DateTime.now()：恰逢 00:00 会偶发不报错）。
+      final notMidnight = DateTime(2026, 8, 10, 9, 30);
+      await expectLater(
+        container.read(dayEntriesProvider(notMidnight).future),
+        throwsA(isA<AssertionError>()),
+        reason: '传原始时刻会让同一自然日命中不同缓存项，须在 debug 期暴露',
+      );
+    });
+
+    test('dayEntriesProvider 键：按日历归一的键不误报（DST 日同样成立）', () async {
+      final container = createTestContainer();
+      await pumpAppStore(container);
+      // DateTime(y,m,d) 是"按日历归一"的零点——即便该时区当天不存在 00:00
+      // （DST 从午夜跳变的地区会归一为 01:00），也必须是合法键。
+      //
+      // **局限说明**：本机若运行在无"午夜 DST 跳变"的时区（如 UTC+8），
+      // 归零点恒为 00:00，本用例无法区分 `day == DateTime(y,m,d)` 与逐字段
+      // 判 0 两种实现——只能靠 CI 在多时区下运行或代码审查覆盖。
+      final normalized = DateTime(2026, 8, 10);
+      expect(
+        await container.read(dayEntriesProvider(normalized).future),
+        isEmpty,
+        reason: '按日历归一的键不得触发断言',
+      );
+    });
   });
 }
 

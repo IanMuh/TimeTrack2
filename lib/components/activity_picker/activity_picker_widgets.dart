@@ -63,8 +63,11 @@ class _ActivityPickerHostState extends State<ActivityPickerHost> {
 
   List<Activity> _filteredActivities() {
     final all = model.activities;
-    if (_query.isNotEmpty) {
-      final q = _query.trim().toLowerCase();
+    // **用 trim 后结果判空（r 修复）**：判空用未 trim 的 _query、匹配用 trim
+    // 后的 q——只输入空格时 q 为空串、contains('') 恒真，会返回全部分类的
+    // 活动（等同清空筛选），语义上像"搜索无结果"却给出全量列表。
+    final q = _query.trim().toLowerCase();
+    if (q.isNotEmpty) {
       return all.where((a) => a.name.toLowerCase().contains(q)).toList();
     }
     final selected = _selectedCategoryId;

@@ -86,6 +86,14 @@ class _TimerPageState extends ConsumerState<TimerPage> {
 
   int get _todaySessions => _todayEntries.length;
 
+  /// 运行时长（负值归零）：设备时钟回拨/注入时钟回退时差异为负，
+  /// 直接展示会出现负时长（与 `TimeEntry.durationUntil` 口径一致）。
+  static Duration _nonNegativeElapsed(DateTime now, DateTime? startAt) {
+    if (startAt == null) return Duration.zero;
+    final raw = now.difference(startAt);
+    return raw.isNegative ? Duration.zero : raw;
+  }
+
   // ---------------------------------------------------------------------------
   // 动作（全部经指令通道 / 选择器）
   // ---------------------------------------------------------------------------
@@ -205,10 +213,21 @@ class _TimerPageState extends ConsumerState<TimerPage> {
         onAction: _openPicker,
       );
     }
+    // **筛选失效回退（r 修复）**：chip 行只渲染根分类，因此筛选失去可视
+    // 载体的两种情况都要回退为"全部"：
+    // 1) 分类被删除（categoryById 不再包含）；
+    // 2) 分类被移到其它分类下（仍是合法分类但不再是根，chip 行无对应项）。
+    // 否则会出现"列表被过滤但看不出为什么"（无任何 chip 高亮）。
+    // 不 setState（避免 build 期改状态）；下次交互时用户再选即可覆盖。
+    final rootCategories = _categories.childrenByParent[null];
+    final effectiveFilterId = _categoryFilterId != null &&
+            (rootCategories?.any((c) => c.id == _categoryFilterId) ?? false)
+        ? _categoryFilterId
+        : null;
     final quick = TimerQuickSection(
       l10n: l10n,
-      categoryFilterId: _categoryFilterId,
-      rootCategories: _categories.childrenByParent[null] ?? const [],
+      categoryFilterId: effectiveFilterId,
+      rootCategories: rootCategories ?? const [],
       childrenByParent: _categories.childrenByParent,
       categoryById: _categories.categoryById,
       categoryPaths: _categories.categoryPaths,
@@ -236,9 +255,9 @@ class _TimerPageState extends ConsumerState<TimerPage> {
           recording: recording,
           runningName: running.activityName,
           runningColor: running.activityColor,
-          elapsed: running.isRunning
-              ? now.difference(running.startAt!)
-              : Duration.zero,
+          // 负值归零（与 TimeEntry.durationUntil 口径一致）：设备时钟回拨
+          // 或注入时钟回退时 difference 为负，焦点区会展示负时长。
+          elapsed: _nonNegativeElapsed(now, running.startAt),
           todayTotal: _todayTotal(today, now, unassignedId),
           todaySessions: _todaySessions,
           onStop: recording

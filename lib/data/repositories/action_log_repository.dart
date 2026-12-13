@@ -52,11 +52,18 @@ class ActionLogRepository with RepositoryMappings {
   }
 
   /// 分页查询（按发生时间倒序，默认排除已删除）。
+  ///
+  /// **入参校验（r 修复）**：SQLite 中 `LIMIT -1` 表示"不限制"——上游若把
+  /// 负值（UI 分页计算出错等）透传进来，会意外把整张日志表一次性返回；
+  /// offset 为负则被静默当作 0。此处入口校验，非法值显式失败。
   Future<AppResult<List<ActionLog>>> logs({
     int limit = 100,
     int offset = 0,
     bool includeDeleted = false,
   }) async {
+    if (limit < 0 || offset < 0) {
+      return AppFailure('分页参数非法：limit=$limit, offset=$offset');
+    }
     try {
       final query = database.select(database.actionLogs)
         ..orderBy([

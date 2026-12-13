@@ -202,19 +202,23 @@ class TrackingStore {
 
   static bool _processMatches(String process, String pattern) {
     if (pattern == '*') return true; // 全通配
-    if (pattern.contains('*')) {
+    // **忽略大小写（r 修复）**：Windows/Android 进程名大小写不受用户控制
+    // （平台层取到的是 `Code.exe`），用户手写 `code.exe` 原先会静默不命中。
+    // 两侧统一转小写后比较。
+    final p = process.toLowerCase();
+    final pat = pattern.toLowerCase();
+    if (pat.contains('*')) {
       // 段通配：`code*.exe` → 前缀 code + 后缀 .exe 同时校验（`*` 前后段，
       // 防 `code-not-exe.txt` 误命中）。
       // **单 `*` 约束**：仅支持一个通配符（多星号/前导星号如 `*code*.exe`
       // 语义未定义，按首个 `*` 拆分会静默失效——产品语义即单段通配，
       // 多 `*` 规则建议在 UI 校验阶段拒绝）。
-      final star = pattern.indexOf('*');
-      final prefix = pattern.substring(0, star);
-      final suffix = pattern.substring(star + 1);
-      return process.startsWith(prefix) &&
-          (suffix.isEmpty || process.endsWith(suffix));
+      final star = pat.indexOf('*');
+      final prefix = pat.substring(0, star);
+      final suffix = pat.substring(star + 1);
+      return p.startsWith(prefix) && (suffix.isEmpty || p.endsWith(suffix));
     }
-    return process == pattern; // 精确
+    return p == pat; // 精确
   }
 
   // ---------------------------------------------------------------------------

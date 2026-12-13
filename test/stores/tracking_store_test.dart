@@ -116,6 +116,46 @@ void main() {
       expect(h.tracking.lastMatchedActivityId, a.id);
     });
 
+    test('进程名大小写不敏感：小写规则命中大写进程名（Windows 实际形态）', () async {
+      final h = _TestHarness();
+      addTearDown(h.close);
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      // 用户手写小写规则；平台层取到的是 Code.exe。
+      await h.seedRule(process: 'code.exe', activityId: a.id);
+
+      h.detector.processName = 'Code.exe';
+      await h.tracking.poll();
+      final running = await h.entries.runningEntry();
+      expect(running?.activityId, a.id,
+          reason: '进程名大小写不受用户控制，比较须忽略大小写');
+    });
+
+    test('段通配大小写不敏感：CODE*.EXE 命中 Code-2.exe，仍不命中 Code-not-exe.txt',
+        () async {
+      final h = _TestHarness();
+      addTearDown(h.close);
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      await h.seedRule(process: 'CODE*.EXE', activityId: a.id);
+
+      h.detector.processName = 'Code-2.exe';
+      await h.tracking.poll();
+      expect((await h.entries.runningEntry())?.activityId, a.id,
+          reason: '段通配分支同样须忽略大小写');
+
+      // 后缀不匹配：仍不应命中（大小写归一不得放宽段通配语义）。
+      // **必须用 isAuto: true**：手动切换会置 manualSessionHold，poll 开头
+      // 的闸门会直接 return，断言退化为空转（无法验证匹配器）。
+      final b = (await h.activities.createActivity(name: 'B', color: 0))
+          .requireValue();
+      await h.timer.switchToActivity(b.id, isAuto: true);
+      h.detector.processName = 'Code-not-exe.txt';
+      await h.tracking.poll();
+      expect((await h.entries.runningEntry())?.activityId, b.id,
+          reason: '保持 B：后缀不匹配不该命中');
+    });
+
     test('未命中进程：不动作（保持当前）', () async {
       final h = _TestHarness();
       addTearDown(h.close);
@@ -124,7 +164,9 @@ void main() {
       final b = (await h.activities.createActivity(name: 'B', color: 0))
           .requireValue();
       await h.seedRule(process: 'chrome.exe', activityId: a.id);
-      await h.timer.switchToActivity(b.id);
+      // 用 auto 切换：手动切换会置 manualSessionHold，poll 的闸门会直接
+      // return，使「保持 B」断言退化为空转（匹配器回归也测不出来）。
+      await h.timer.switchToActivity(b.id, isAuto: true);
       h.detector.processName = 'notepad.exe';
       await h.tracking.poll();
       expect((await h.entries.runningEntry())!.activityId, b.id); // 保持 B
@@ -143,7 +185,9 @@ void main() {
       // 后缀不符（code-not-exe.txt）：不应命中（防前缀-only 误命中）。
       final b = (await h.activities.createActivity(name: 'B', color: 0))
           .requireValue();
-      await h.timer.switchToActivity(b.id);
+      // 用 auto 切换：手动切换会置 manualSessionHold，poll 的闸门会直接
+      // return，使「保持 B」断言退化为空转（匹配器回归也测不出来）。
+      await h.timer.switchToActivity(b.id, isAuto: true);
       h.detector.processName = 'code-not-exe.txt';
       await h.tracking.poll();
       expect((await h.entries.runningEntry())!.activityId, b.id); // 保持 B
@@ -190,7 +234,9 @@ void main() {
       // 标题不匹配（有效正则）：不切换、不崩。
       final b = (await h.activities.createActivity(name: 'B', color: 0))
           .requireValue();
-      await h.timer.switchToActivity(b.id);
+      // 用 auto 切换：手动切换会置 manualSessionHold，poll 的闸门会直接
+      // return，使「保持 B」断言退化为空转（匹配器回归也测不出来）。
+      await h.timer.switchToActivity(b.id, isAuto: true);
       h.detector.windowTitle = '无关标题';
       await h.tracking.poll();
       expect((await h.entries.runningEntry())!.activityId, b.id); // 保持 B

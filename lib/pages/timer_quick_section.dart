@@ -111,14 +111,35 @@ class _TimerQuickSectionState extends State<TimerQuickSection> {
     return map;
   }
 
+  /// 已告警过的成环分类（**去重**：_rootOf 在 build 中调用，运行中页面按
+  /// 1Hz 重建，不去重会每秒刷一条日志）。
+  /// **实例字段而非 static**：static 会跨 State/跨测试用例共享（先渲染过的
+  /// 用例会让后续用例不再打印，且集合只增不减）；State 在 1Hz 重建间保持，
+  /// 实例字段同样达到去重效果且测试隔离。
+  final Set<String> _warnedCycles = <String>{};
+
+  /// 求分类链的根。
+  ///
+  /// **环检测（r 修复）**：原实现 guard 达到 64 次后静默把当前中间节点当根
+  /// 返回——分类父子链成环（或数据层给出异常深链）时，该节点不在
+  /// rootCategories 里，会以"未分类"呈现，问题被完全掩盖。改为用 visited
+  /// 集合检测环，命中即返回 null（调用方降级为未分类并告警一次）。
   String? _rootOf(String categoryId, Map<String, String?> parentOf) {
     var current = categoryId;
     var parent = parentOf[current];
-    var guard = 0;
-    while (parent != null && guard < 64) {
+    final visited = <String>{current};
+    while (parent != null) {
+      if (!visited.add(parent)) {
+        // 成环：无法确定根，降级为未分类（告警按分类去重，防 1Hz 刷屏）。
+        if (_warnedCycles.add(categoryId)) {
+          debugPrint(
+            'TimerQuickSection: 分类父子链成环（$categoryId），降级为未分类',
+          );
+        }
+        return null;
+      }
       current = parent;
       parent = parentOf[current];
-      guard++;
     }
     return current;
   }

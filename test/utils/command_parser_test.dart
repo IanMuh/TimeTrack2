@@ -54,6 +54,19 @@ void main() {
       expect(invocation.args, ['学习']);
     });
 
+    test('全角空格 / NBSP 同样作为分隔符（中文 IME 常见输入）', () {
+      // 中文输入法容易打出 U+3000 全角空格：原分词器只认 ASCII 空白，
+      // `switch　学习` 会被当成单个 token → "未知指令"。
+      for (final ws in ['　', '\u00A0']) {
+        final result = _parser().parse('switch$ws学习');
+        expect(result.isSuccess, isTrue, reason: '空白 ${ws.codeUnitAt(0)} 应被识别');
+        final invocation = result.valueOrNull!;
+        expect(invocation.name, 'switch');
+        expect(invocation.args, ['学习'],
+            reason: '空白 U+${ws.codeUnitAt(0).toRadixString(16)} 应作为分隔符');
+      }
+    });
+
     test('选项 --key=value', () {
       final result = _parser().parse('add 开会 --start=15:00 --end=16:00 --note=周会');
       expect(result.isSuccess, isTrue);
