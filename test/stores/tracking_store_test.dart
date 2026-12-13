@@ -116,8 +116,22 @@ void main() {
       expect(h.tracking.lastMatchedActivityId, a.id);
     });
 
-    test('未命中进程：不动作（保持当前）', () async {
+    test('进程名大小写不敏感：小写规则命中大写进程名（Windows 实际形态）', () async {
       final h = _TestHarness();
+      addTearDown(h.close);
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      // 用户手写小写规则；平台层取到的是 Code.exe。
+      await h.seedRule(process: 'code.exe', activityId: a.id);
+
+      h.detector.processName = 'Code.exe';
+      await h.tracking.poll();
+      final running = await h.entries.runningEntry();
+      expect(running?.activityId, a.id,
+          reason: '进程名大小写不受用户控制，比较须忽略大小写');
+    });
+
+    test('未命中进程：不动作（保持当前）', () async {      final h = _TestHarness();
       addTearDown(h.close);
       final a = (await h.activities.createActivity(name: 'A', color: 0))
           .requireValue();

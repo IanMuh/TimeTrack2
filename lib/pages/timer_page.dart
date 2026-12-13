@@ -86,6 +86,14 @@ class _TimerPageState extends ConsumerState<TimerPage> {
 
   int get _todaySessions => _todayEntries.length;
 
+  /// 运行时长（负值归零）：设备时钟回拨/注入时钟回退时差异为负，
+  /// 直接展示会出现负时长（与 `TimeEntry.durationUntil` 口径一致）。
+  static Duration _nonNegativeElapsed(DateTime now, DateTime? startAt) {
+    if (startAt == null) return Duration.zero;
+    final raw = now.difference(startAt);
+    return raw.isNegative ? Duration.zero : raw;
+  }
+
   // ---------------------------------------------------------------------------
   // 动作（全部经指令通道 / 选择器）
   // ---------------------------------------------------------------------------
@@ -236,9 +244,9 @@ class _TimerPageState extends ConsumerState<TimerPage> {
           recording: recording,
           runningName: running.activityName,
           runningColor: running.activityColor,
-          elapsed: running.isRunning
-              ? now.difference(running.startAt!)
-              : Duration.zero,
+          // 负值归零（与 TimeEntry.durationUntil 口径一致）：设备时钟回拨
+          // 或注入时钟回退时 difference 为负，焦点区会展示负时长。
+          elapsed: _nonNegativeElapsed(now, running.startAt),
           todayTotal: _todayTotal(today, now, unassignedId),
           todaySessions: _todaySessions,
           onStop: recording

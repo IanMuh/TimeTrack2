@@ -216,8 +216,16 @@ class UpdateDownloader {
   /// 是否继续重试：attempt 从 0 计，重试次数上限 [_retryCount]。
   bool _shouldRetry(int attempt) => attempt < _retryCount;
 
-  /// 指数退避：`base * 2^attempt`（attempt 从 1 计，首次重试等待 base）。
-  Duration _retryDelay(int attempt) => _retryBaseDelay * (1 << (attempt - 1));
+  /// 指数退避：`base * 2^(attempt-1)`（attempt 从 1 计，首次重试等待 base）。
+  ///
+  /// **指数上限截断（r 修复）**：`_retryCount` 可注入，若值较大（如 64），
+  /// `1 << 63` 位移溢出为负数 → `Duration * 负数` 产生负 Duration →
+  /// `Future.delayed` 抛 `ArgumentError`（Error 而非 Exception），直接从
+  /// download() 逃逸，破坏"恒返回 AppResult"契约。同时避免退避时长荒诞增长。
+  Duration _retryDelay(int attempt) {
+    final shift = (attempt - 1).clamp(0, 10); // 上限 2^10 = 1024 倍
+    return _retryBaseDelay * (1 << shift);
+  }
 
   /// 随机 hex 后缀（r14 防路径可预测——共享系统临时目录 TOCTOU 符号链接）。
   static final _random = Random.secure();

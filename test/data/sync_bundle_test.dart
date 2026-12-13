@@ -127,8 +127,30 @@ void main() {
       }
     });
 
-    test('顶层非对象 / 必填字段缺失 → FormatException', () {
+    test('UTF-8 BOM / 纯空白输入：BOM 被剥离，空串给出明确错误', () {
       const codec = SyncBundleCodec();
+      const body =
+          '{"schema_version": 2, "exported_at": "2026-01-01T00:00:00Z", '
+          '"source_device_id": "d"}';
+      // Windows 编辑器/导出脚本常带 BOM：原实现会抛 "Unexpected character"。
+      expect(codec.decode('\uFEFF$body').schemaVersion, 2,
+          reason: 'BOM 应被剥离后正常解析');
+      expect(() => codec.decode('   \n\t '), throwsFormatException,
+          reason: '纯空白给出明确的"内容为空"而非 JSON 解析错');
+    });
+
+    test('encode 拒绝超出支持范围的 schemaVersion（与 decode 对称）', () {
+      const codec = SyncBundleCodec();
+      final bad = SyncBundle(
+        schemaVersion: 3, // 超出 maxSchemaVersion
+        exportedAt: DateTime.utc(2026),
+        sourceDeviceId: 'd',
+      );
+      expect(() => codec.encode(bad), throwsArgumentError,
+          reason: '导出成功但对方无法导入属静默失败，须前置拒绝');
+    });
+
+    test('顶层非对象 / 必填字段缺失 → FormatException', () {      const codec = SyncBundleCodec();
       expect(() => codec.decode('[1,2,3]'), throwsFormatException);
       expect(
         () => codec.decode('{"schema_version": 2, "exported_at": "2026-01-01T00:00:00Z"}'),

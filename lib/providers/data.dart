@@ -92,10 +92,25 @@ final actionLogRepositoryProvider = Provider<ActionLogRepository>((ref) {
 ///
 /// 键为"当日零点"：跨午夜后 [currentDayProvider] 变化 → 页面换键自动取新日
 /// 数据（不再出现页面停留在昨日、store 已滚到新日的双源问题）。
+///
+/// **键契约（r 修复）**：family 键必须是**当日零点**——若调用方传
+/// `DateTime.now()`，同一自然日会命中不同缓存项（重复查询 + autoDispose
+/// 频繁建销），页面在 build 中取 now 还会每次重建换键造成无限重复查询。
+/// 当前调用方（`currentDayProvider` / `DateTime(y, m, d - 1)`）都传零点；
+/// 此处仍对入参做归一并以断言守卫契约，防未来新增调用点传原始 now。
 final dayEntriesProvider =
     FutureProvider.family<List<TimeEntry>, DateTime>((ref, day) async {
   // 数据变更（写路径/同步/undo）统一经修订号失效；查询本身不随时间变化。
   ref.watch(dataRevisionProvider);
+  assert(
+    day.hour == 0 &&
+        day.minute == 0 &&
+        day.second == 0 &&
+        day.millisecond == 0 &&
+        day.microsecond == 0,
+    'dayEntriesProvider 的键必须是当日零点（传入 ${day.toIso8601String()}）'
+    '——否则同一自然日会命中不同缓存项',
+  );
   final start = DateTime(day.year, day.month, day.day);
   // DST 安全：固定 24h add 在切换日偏移一小时，用日历日 +1。
   final end = DateTime(start.year, start.month, start.day + 1);

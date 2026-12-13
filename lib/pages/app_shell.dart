@@ -1040,7 +1040,11 @@ class _AppShellState extends ConsumerState<AppShell>
             recording = true;
             name = snap.activityName;
             color = Color(snap.activityColor ?? Activity.defaultColor);
-            elapsed = now!.difference(snap.startAt!);
+            // 负值归零：设备时钟回拨/注入时钟回退时 difference 为负，
+            // `_formatElapsed` 会渲染出负数时长（与 TimeEntry.durationUntil
+            // 口径一致）。
+            final raw = now!.difference(snap.startAt!);
+            elapsed = raw.isNegative ? Duration.zero : raw;
           }
         }
         final canStop = recording;
