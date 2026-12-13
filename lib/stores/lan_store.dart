@@ -83,7 +83,12 @@ class LanStore {
     if (result.isSuccess) {
       _clientPeer = result.requireValue();
       onChanged?.call();
+      return;
     }
+    // **失败不再静默（r 修复）**：原先忽略失败——设置页会显示"未配对"而
+    // 实际是读取失败，难以排查。落 _lastError 并通知，同时保留空对端状态。
+    _lastError = '读取 LAN 配对信息失败';
+    onChanged?.call();
   }
 
   /// 读取/生成设备标识（app_metadata.device_id；与 CommandDispatcher 同一
@@ -262,6 +267,13 @@ class LanStore {
   /// 客户端手动同步一次。
   Future<void> syncClient() async {
     if (_disposed || _clientBusy) return;
+    // **内存态为空时先回读 DB（r 修复）**：`_clientPeer` 是内存快照，store
+    // 新建后（App 重启/设置页未先调 reloadPeer/reloadPeer 静默失败）即使 DB
+    // 里已有 lanClient 对端也会误报"尚未配对"。
+    if (_clientPeer == null) {
+      await reloadPeer();
+      if (_disposed) return;
+    }
     if (_clientPeer == null) {
       _lastError = '尚未配对 LAN 主机';
       onChanged?.call();

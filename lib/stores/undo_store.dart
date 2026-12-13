@@ -12,8 +12,6 @@
 ///   的交互复杂，如实降级）。
 library;
 
-import 'dart:io' show stderr;
-
 import 'package:flutter/foundation.dart' show debugPrint;
 
 
@@ -252,12 +250,14 @@ class UndoStore {
       // 错误等），转 AppFailure 收敛，保持 undo()/redo() 恒以 AppResult 结束。
       // Error（TypeError/NoSuchMethodError 等编程错误）**不吞**——fail-fast
       // 外抛暴露 applier 实现缺陷（异步上下文抛 Error 同样走 zone 全局处理）。
-      // 用户文案脱敏（只带异常类型），原始异常写 stderr 供排障。
+      // 用户文案脱敏（只带异常类型），日志同样只记类型（不入原始消息）。
       final AppResult<void> result;
       try {
         result = await change.applier.validate(expected);
       } on Exception catch (e) {
-        stderr.writeln('[undo] $verb校验异常：$e');
+        // 统一 debugPrint（不引 dart:io，保持 web 可编译）；只记类型不记
+        // 原始消息（drift/Supabase 异常可能携带 SQL 参数或用户数据）。
+        debugPrint('[undo] $verb校验异常：${e.runtimeType}');
         return AppFailure('$verb被拒绝：校验异常 ${e.runtimeType}');
       }
       if (result case AppFailure<void> failure) {
@@ -270,7 +270,7 @@ class UndoStore {
       try {
         result = await change.applier.apply(target);
       } on Exception catch (e) {
-        stderr.writeln('[undo] $verb应用异常：$e');
+        debugPrint('[undo] $verb应用异常：${e.runtimeType}');
         return AppFailure('$verb失败：应用异常 ${e.runtimeType}');
       }
       if (result case AppFailure<void> failure) {
@@ -278,6 +278,16 @@ class UndoStore {
       }
     }
     return const AppSuccess(null);
+  }
+
+  /// 容器释放时清空历史（不触发 onChanged——容器已销毁，通知无意义）。
+  ///
+  /// **为何需要**：undo 栈持有整个会话的恢复快照（可能含较大实体对象与
+  /// applier 闭包），是本文件唯一没有容器级清理入口的服务。
+  void dispose() {
+    _undoStack.clear();
+    _redoStack.clear();
+    onChanged = null;
   }
 }
 

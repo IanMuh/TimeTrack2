@@ -18,7 +18,10 @@ import 'undo_store.dart';
 
 /// 一次活动状态恢复的复合操作（3a 契约：一条 undo 记录一个 change）。
 class ActivityStateChange {
-  const ActivityStateChange(this.ops);
+  ActivityStateChange(List<({Activity entry, bool softDelete})> ops)
+      // **不可变（r 修复）**：同一实例被 before/after 共享（见 createActivity），
+      // 原先直接暴露可变 List，外部持有并修改会静默改变写库目标。
+      : ops = List.unmodifiable(ops);
 
   /// 每项 entry 为**恢复目标状态**；softDelete=false 写该状态（推进
   /// updatedAt），true 软删该行。
@@ -42,8 +45,14 @@ class ActivityChangeApplier implements UndoApplier {
         // activityById 不滤软删行（含墓碑返回），可区分两种失败态。
         final current = await _activities.activityById(op.entry.id);
         if (op.softDelete) {
-          if (current == null || !current.isDeleted) {
-            return const AppFailure('活动当前未处于软删态，无法撤销');
+          // **文案中性化 + 区分行不存在（r 修复）**：同一 applier 在 redo 时
+          // 复用（UndoStore 会拼成"重做被拒绝：…"）；且 current == null
+          // （行已被物理删除）与"未软删"是不同原因，混为一谈会误导排障。
+          if (current == null) {
+            return const AppFailure('活动已被物理删除，无法恢复删除态');
+          }
+          if (!current.isDeleted) {
+            return const AppFailure('活动当前未处于软删态，无法恢复');
           }
         } else {
           if (current == null) {
