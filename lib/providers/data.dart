@@ -96,18 +96,19 @@ final actionLogRepositoryProvider = Provider<ActionLogRepository>((ref) {
 /// **键契约（r 修复）**：family 键必须是**当日零点**——若调用方传
 /// `DateTime.now()`，同一自然日会命中不同缓存项（重复查询 + autoDispose
 /// 频繁建销），页面在 build 中取 now 还会每次重建换键造成无限重复查询。
-/// 当前调用方（`currentDayProvider` / `DateTime(y, m, d - 1)`）都传零点；
-/// 此处仍对入参做归一并以断言守卫契约，防未来新增调用点传原始 now。
+/// 当前调用方（`currentDayProvider` / `DateTime(y, m, d - 1)`）都传零点。
+/// 断言只在 debug 生效（release 下键仍是调用方原值——provider 体内无法改键），
+/// 用于尽早暴露新增调用点传原始 now 的错误。
 final dayEntriesProvider =
     FutureProvider.family<List<TimeEntry>, DateTime>((ref, day) async {
   // 数据变更（写路径/同步/undo）统一经修订号失效；查询本身不随时间变化。
   ref.watch(dataRevisionProvider);
+  // **与"按日历归一后的同一时刻"比较（r 修复）**：不能用"各字段 == 0"——
+  // 在午夜 00:00 触发 DST 跳变的时区（America/Santiago 等），当日本地零点
+  // 不存在，`DateTime(y,m,d)` 实际解析为 01:00，逐字段判 0 会对**合法**
+  // 调用方误报 AssertionError（页面掉进错误态）。
   assert(
-    day.hour == 0 &&
-        day.minute == 0 &&
-        day.second == 0 &&
-        day.millisecond == 0 &&
-        day.microsecond == 0,
+    day == DateTime(day.year, day.month, day.day),
     'dayEntriesProvider 的键必须是当日零点（传入 ${day.toIso8601String()}）'
     '——否则同一自然日会命中不同缓存项',
   );

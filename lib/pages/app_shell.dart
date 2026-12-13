@@ -489,10 +489,14 @@ class _AppShellState extends ConsumerState<AppShell>
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+  /// 时长格式化（负值归零）：本类所有时长展示（计时条 + 提醒横幅）都经
+  /// 此处——设备时钟回拨/注入时钟回退时 difference 为负，会渲染出 `-1:30`
+  /// 之类畸形文案。归零下沉到本出口，两处口径统一。
   String _formatElapsed(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final safe = d.isNegative ? Duration.zero : d;
+    final h = safe.inHours;
+    final m = safe.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = safe.inSeconds.remainder(60).toString().padLeft(2, '0');
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
@@ -1040,11 +1044,10 @@ class _AppShellState extends ConsumerState<AppShell>
             recording = true;
             name = snap.activityName;
             color = Color(snap.activityColor ?? Activity.defaultColor);
-            // 负值归零：设备时钟回拨/注入时钟回退时 difference 为负，
-            // `_formatElapsed` 会渲染出负数时长（与 TimeEntry.durationUntil
-            // 口径一致）。
-            final raw = now!.difference(snap.startAt!);
-            elapsed = raw.isNegative ? Duration.zero : raw;
+            // 时长此处不做归零：渲染侧 GlobalTimerBar._formatElapsed 已钳零，
+            // 而本类提醒横幅经 _formatElapsed（同样已钳零）——归零下沉到
+            // 格式化出口，避免多处重复且遗漏。
+            elapsed = now!.difference(snap.startAt!);
           }
         }
         final canStop = recording;

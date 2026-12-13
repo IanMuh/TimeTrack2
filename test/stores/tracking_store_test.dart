@@ -131,7 +131,31 @@ void main() {
           reason: '进程名大小写不受用户控制，比较须忽略大小写');
     });
 
-    test('未命中进程：不动作（保持当前）', () async {      final h = _TestHarness();
+    test('段通配大小写不敏感：CODE*.EXE 命中 Code-2.exe，仍不命中 Code-not-exe.txt',
+        () async {
+      final h = _TestHarness();
+      addTearDown(h.close);
+      final a = (await h.activities.createActivity(name: 'A', color: 0))
+          .requireValue();
+      await h.seedRule(process: 'CODE*.EXE', activityId: a.id);
+
+      h.detector.processName = 'Code-2.exe';
+      await h.tracking.poll();
+      expect((await h.entries.runningEntry())?.activityId, a.id,
+          reason: '段通配分支同样须忽略大小写');
+
+      // 后缀不匹配：仍不应命中（大小写归一不得放宽段通配语义）。
+      final b = (await h.activities.createActivity(name: 'B', color: 0))
+          .requireValue();
+      await h.timer.switchToActivity(b.id);
+      h.detector.processName = 'Code-not-exe.txt';
+      await h.tracking.poll();
+      expect((await h.entries.runningEntry())?.activityId, b.id,
+          reason: '保持 B：后缀不匹配不该命中');
+    });
+
+    test('未命中进程：不动作（保持当前）', () async {
+      final h = _TestHarness();
       addTearDown(h.close);
       final a = (await h.activities.createActivity(name: 'A', color: 0))
           .requireValue();
