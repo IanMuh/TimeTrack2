@@ -754,6 +754,12 @@ void main() {
       final t = DateTime.utc(2026, 8, 10);
       expect(() => remote.seedRemoteOnly('activities', '', t, userId: 'u1'),
           throwsArgumentError);
+      // 纯空白同样拒绝（实现是 `id.trim().isEmpty`，若改成 `id.isEmpty` 该断言
+      // 会失败——与用例名"空/纯空白"一致）。
+      expect(
+        () => remote.seedRemoteOnly('activities', '   ', t, userId: 'u1'),
+        throwsArgumentError,
+      );
     });
 
     test('idKey 与表类型不匹配 → ArgumentError', () {
@@ -779,6 +785,18 @@ void main() {
         throwsArgumentError,
         reason: 'map 字面量里 user_id 会覆盖 idKey，导致按真网关查询"无此行"',
       );
+    });
+
+    test('合法参数可落库（默认 idKey 的常规表）', () async {
+      final t = DateTime.utc(2026, 8, 10);
+      // 覆盖默认 idKey='id' 分支：若 expectedIdKey 写反（把默认 id 判为非法），
+      // 本组原先只有 profile_settings 正向用例，缺口无法暴露。
+      remote.seedRemoteOnly('activities', 'a1', t, userId: 'u1');
+      final result = await remote.fetchRowsSince(
+        table: 'activities',
+        userId: 'u1',
+      );
+      expect(result.rows, hasLength(1), reason: '常规表默认 idKey 应可落库并被拉取');
     });
 
     test('合法参数可落库（id == userId 的 profile_settings）', () async {
